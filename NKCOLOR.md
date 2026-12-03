@@ -504,6 +504,34 @@ behavior or offer something better:
 
 ## Upstream reconciliation
 
+### 2026-12-02: merge of 0.21.0
+
+Upstream moved from `v0.20.0` to `v0.21.0` (`d4a9bb7`), 15 commits. 0.21
+fixes the X position on the LS-40, LS-4000, LS-50 and LS-5000 (#77):
+autofocus aimed at X 0, and an X crop lost its left edge. On the LS-8000
+and LS-9000 with a holder, a crop past X 8963 keeps its left edge, and a
+frame at a position that no 88h frame holds (a moved frame) scans without
+homing. It removes four unused public functions and the `wide` dependency,
+and moves to Rust 1.100. `upstream/main` was merged into `main`, as for
+0.20.
+
+| Conflict | Resolution |
+| --- | --- |
+| `window.rs` `check_geometry`: the fork lets an X origin start before the adapter's opening; upstream checks X against `Address::x_origins` (up to the sensor width) | Both. X is checked against `x_origins`; an origin before its start is still taken and logged, and `check_sensor` keeps the window on the sensor. Test: `a_window_may_reach_past_the_x_opening_but_not_the_sensor`. |
+| `session/data.rs`: the fork's `info!` for missing CCD row curves; upstream's `let else` | Upstream's `let else` with the fork's message and level. |
+| `bin/nkscan/scan.rs`: the fork's supplied frame rectangles and frame offsets; upstream's `report` progress function in place of `pass_bar` and `Report` | The fork's structure, with upstream's `report` for the thumbnail and meter bars and the fork's Super Fine pair bar. |
+| CHANGELOG | Both sections. |
+
+Rust 1.100's `needless_range_loop` lint: the fork's LS-8000 infrared decode
+test iterates the color planes, as upstream did for its tests.
+
+Verification on 2026-12-02, macOS, no scanner, Rust 1.100.1: `cargo test -j
+2 --all-features` (235 library tests, 25 command-line tests, 1 doctest
+pass, 3 hardware tests ignored), `cargo clippy --all-targets
+--all-features` and `cargo fmt --check` clean, and `stub_gen` does not
+change `nkscan.pyi`. Hardware still to check on Windows: autofocus and an X
+crop on the LS-50, and a moved frame on the LS-8000.
+
 ### 2026-11-19: merge of 0.20.0
 
 Upstream moved from `v0.19.0` to `v0.20.0` (`77b056a`), 6 commits. 0.20

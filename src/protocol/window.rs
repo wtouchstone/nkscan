@@ -1,6 +1,9 @@
 //! Data around the GET/SET WINDOW commands. Section 2-10
 
-use super::caps::set_window::{BitDepth, ColorInterleaving, ScanKind, ScanMode};
+use super::{
+    be16, be32,
+    caps::set_window::{BitDepth, ColorInterleaving, ScanKind, ScanMode},
+};
 use crate::{error::Error, protocol::caps::Capabilities};
 use bitflags::bitflags;
 use tracing::*;
@@ -213,23 +216,21 @@ impl TryFrom<&[u8]> for Window {
             .get(..LENGTH)
             .and_then(|d| d.try_into().ok())
             .ok_or(TooShort { got: d.len() })?;
-        let be16 = |i: usize| u16::from_be_bytes([d[i], d[i + 1]]);
-        let be32 = |i: usize| u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
 
         Ok(Self {
             id: d[0],
             auto: d[1] & 1 != 0,
-            resolution: (be16(2), be16(4)),
-            origin: (be32(6), be32(10)),
-            size: (be32(14), be32(18)),
+            resolution: (be16(d, 2), be16(d, 4)),
+            origin: (be32(d, 6), be32(d, 10)),
+            size: (be32(d, 14), be32(d, 18)),
             brightness: d[22],
             threshold: d[23],
             contrast: d[24],
             composition: d[25].into(),
             bpp: d[26],
-            halftone_pattern: be16(27),
+            halftone_pattern: be16(d, 27),
             padding_type: d[29],
-            bit_ordering: be16(30),
+            bit_ordering: be16(d, 30),
             compression_type: d[32],
             compression_argument: d[33],
             multiple_reading: d[40] >> 4,
@@ -240,7 +241,7 @@ impl TryFrom<&[u8]> for Window {
             scanning_mode: ScanMode::from_bits_truncate(d[43]),
             color_interleaving: ColorInterleaving::from_bits_truncate(d[44]),
             ae_value: d[45],
-            exposure: be32(46),
+            exposure: be32(d, 46),
         })
     }
 }
@@ -448,23 +449,27 @@ impl Window {
             (x, 'X', self.origin.0, self.size.0),
             (y, 'Y', self.origin.1, self.size.1),
         ] {
+            let origins = match name {
+                'X' => caps.address.x_origins(),
+                _ => axis.address_range,
+            };
             // nkcolor: on X the range is the adapter's opening too. A window
             // may start before it to read the film's edges, and
             // `check_sensor` keeps it on the sensor
             let before_opening =
-                name == 'X' && caps.address.ccd_pixels != 0 && origin < axis.address_range.start;
+                name == 'X' && caps.address.ccd_pixels != 0 && origin < origins.start;
             if before_opening {
                 debug!(
                     origin,
-                    opening = axis.address_range.start,
+                    opening = origins.start,
                     "window starts before the adapter's opening"
                 );
-            } else if !axis.address_range.contains(&origin) {
+            } else if !origins.contains(&origin) {
                 return Err(bad(
                     "window origin",
                     format!(
                         "{name} {origin} is outside {} to {}",
-                        axis.address_range.start, axis.address_range.last
+                        origins.start, origins.last
                     ),
                 ));
             }
@@ -479,16 +484,7 @@ impl Window {
                     "window reaches past the adapter's opening"
                 );
             }
-            // 2-2-2-3: an axis with no address range has to be read whole
-            if !axis.croppable() && size != axis.boundary {
-                return Err(bad(
-                    "window size",
-                    format!(
-                        "{name} cannot be cropped, so it has to be exactly {}",
-                        axis.boundary
-                    ),
-                ));
-            }
+            // 2-2-2-3 gives a full-width rule for equal address ends, but each firmware accepts all widths up to its limit
         }
         Ok(())
     }
@@ -1005,6 +1001,39 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    /// LS-50 firmware 1.02 accepts an X origin up to 3945, although C1h gives X 0 to 0
+    #[test]
+    fn an_x_origin_inside_the_boundary_is_taken_when_the_axis_reports_no_range() {
+        let mut p = vec![0u8; 91];
+        p[1] = Address::PAGE_CODE;
+        p[3] = 87;
+        p[18..20].copy_from_slice(&4000u16.to_be_bytes());
+        p[20..22].copy_from_slice(&4000u16.to_be_bytes());
+        p[22..24].copy_from_slice(&90u16.to_be_bytes());
+        p[36..40].copy_from_slice(&3946u32.to_be_bytes()); // X boundary
+        p[46..50].copy_from_slice(&47672u32.to_be_bytes()); // Y address max
+        p[58..62].copy_from_slice(&5959u32.to_be_bytes()); // Y boundary
+        p[83..85].copy_from_slice(&3946u16.to_be_bytes()); // CCD pixels
+        p[85] = 1;
+        p[86] = 2;
+        let caps = caps_from(p);
+
+        let mut w = Window::try_from(&[0u8; LENGTH][..]).unwrap();
+        w.id = 1;
+        w.composition = Composition::MultilevelBW;
+        w.bpp = 16;
+        w.resolution = (4000, 4000);
+        w.scanning_kind = ScanKind::IMAGE;
+        w.scanning_mode = ScanMode::NORMAL_QUALITY;
+        w.color_interleaving = ColorInterleaving::LINE_WITHOUT_DISTANCE;
+        w.size = (2000, 5959);
+
+        w.origin = (1000, 0);
+        assert!(w.validate(&caps).is_ok());
+        w.origin = (3946, 0);
+        assert!(w.validate(&caps).is_err());
     }
 
     /// Address publishes a separate resolution range for thumbnails, far below the

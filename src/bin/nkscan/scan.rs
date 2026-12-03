@@ -8,7 +8,6 @@ use crate::{cache, cancel, cli, io};
 use anyhow::{anyhow, bail};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use nkscan::{
-    device,
     error::Error,
     protocol::{
         caps::{other::DataTypes, set_window::ColorInterleaving},
@@ -29,7 +28,6 @@ use nkscan::{
     session::Session,
 };
 use std::{
-    borrow::Cow,
     io::{IsTerminal, Write},
     ops::ControlFlow,
     time::Duration,
@@ -52,13 +50,7 @@ const PAIR_SCAN_TIMEOUT: Duration = Duration::from_secs(1800);
 /// Scan what the flags ask for
 pub async fn run(args: cli::Scan) -> anyhow::Result<()> {
     // First grab the requested device, or the first one
-    let (_, transport) = (if let Some(d) = args.device.clone() {
-        device::Selector::Location(d)
-    } else {
-        device::Selector::Only
-    })
-    .open()
-    .await?;
+    let (_, transport) = crate::open(args.device.clone()).await?;
 
     // Start up a scan session. The session is opened here rather than inside
     // the run below so that a cancel is caught while it is still open: a
@@ -295,11 +287,8 @@ async fn run_cancellable(session: &mut Session, args: cli::Scan) -> anyhow::Resu
                     let mut bar: Option<ProgressBar> = None;
                     let discovery =
                         framing::discover_with(session, format, film, &mut samples, |p| {
-                            if takes_pass && bar.is_none() && p.total > 0 {
-                                bar = Some(pass_bar("thumbnail", p.total));
-                            }
-                            if let Some(bar) = &bar {
-                                bar.report(p);
+                            if takes_pass {
+                                report(&mut bar, || "thumbnail".into(), p);
                             }
                             if cancel::requested() {
                                 ControlFlow::Break(())
@@ -469,34 +458,20 @@ async fn run_cancellable(session: &mut Session, args: cli::Scan) -> anyhow::Resu
                     }
                     match phase {
                         Phase::Meter(pass) => {
-                            // A pass does not know how long it is until its
-                            // first chunk lands, so a bar made when the phase
-                            // starts draws `0 B/0 B` and sits at it. Waiting for
-                            // a length keeps that line off the screen, and names
-                            // the bar for the pass it is rather than renaming it
-                            if meter_bar.is_none() && p.total > 0 {
-                                meter_bar = Some(pass_bar(format!("meter {pass}"), p.total));
-                                shown = pass;
+                            // Each pass starts again, so show which pass it is
+                            if pass != shown
+                                && let Some(bar) = &meter_bar
+                            {
+                                bar.set_message(format!("meter {pass}"));
                             }
-                            if let Some(bar) = &meter_bar {
-                                // Each pass starts over, so say which one it is
-                                if pass != shown {
-                                    bar.set_message(format!("meter {pass}"));
-                                    shown = pass;
-                                }
-                                bar.report(p);
-                            }
+                            shown = pass;
+                            report(&mut meter_bar, || format!("meter {pass}"), p);
                         }
                         Phase::Scan => {
                             if let Some(bar) = meter_bar.take() {
                                 crate::progress::done(bar);
                             }
-                            if scan_bar.is_none() && p.total > 0 {
-                                scan_bar = Some(pass_bar(format!("frame {}", n + 1), p.total));
-                            }
-                            if let Some(bar) = &scan_bar {
-                                bar.report(p);
-                            }
+                            report(&mut scan_bar, || format!("frame {}", n + 1), p);
                         }
                     }
                     if cancel::requested() {
@@ -722,12 +697,7 @@ async fn scan_superfine_pair(
                     progress.bytes, progress.total
                 );
             }
-            if bar.is_none() && progress.total > 0 {
-                bar = Some(pass_bar(format!("superfine {frame}"), progress.total));
-            }
-            if let Some(bar) = &bar {
-                bar.report(progress);
-            }
+            report(&mut bar, || format!("superfine {frame}"), progress);
             if cancel::requested() {
                 ControlFlow::Break(())
             } else {
@@ -945,39 +915,33 @@ fn confirm(prompt: &str) -> anyhow::Result<bool> {
     }
 }
 
-/// A bar for one pass
+/// Show the progress of a pass on `bar`. Make the bar, with the name `label`, at the first report that has a length
 ///
-/// The length is not known until the first chunk arrives, so it starts empty
-/// and learns. Hidden by indicatif when stderr is not a terminal, and drawn no
-/// more than 20 times a second, which is what keeps the callback off the
-/// scanner's back
-fn pass_bar(label: impl Into<Cow<'static, str>>, total: u64) -> ProgressBar {
-    // A bar built the usual way draws straight to stderr, so styling and naming
-    // it here would leave that first line behind the moment `add` moves it onto
-    // the shared draw target. Built hidden, it draws nothing until it is added
-    let bar = ProgressBar::with_draw_target(Some(total), ProgressDrawTarget::hidden());
-    bar.set_style(
-        ProgressStyle::with_template(
-            "{msg:<9} [{bar:30}] {bytes}/{total_bytes}  {bytes_per_sec}  eta {eta}",
-        )
-        .expect("a template of ours")
-        .progress_chars("=> "),
-    );
-    bar.set_message(label.into());
-    crate::progress::add(bar)
-}
-
-/// Moving a pass's progress onto a bar
-trait Report {
-    fn report(&self, progress: Progress);
-}
-
-impl Report for ProgressBar {
-    fn report(&self, progress: Progress) {
+/// A pass knows its length only when its first chunk arrives. A bar made before
+/// then shows `0 B/0 B` and does not move. indicatif hides the bar when stderr
+/// is not a terminal, and draws it a maximum of 20 times each second. Thus the
+/// callback does not slow the scanner
+fn report(bar: &mut Option<ProgressBar>, label: impl FnOnce() -> String, progress: Progress) {
+    if bar.is_none() && progress.total > 0 {
+        // A usual bar draws directly to stderr. If it gets its style and name here,
+        // its first line stays on the screen when `add` moves it to the shared draw
+        // target. A hidden bar draws nothing until `add`
+        let new = ProgressBar::with_draw_target(Some(progress.total), ProgressDrawTarget::hidden());
+        new.set_style(
+            ProgressStyle::with_template(
+                "{msg:<9} [{bar:30}] {bytes}/{total_bytes}  {bytes_per_sec}  eta {eta}",
+            )
+            .expect("a template of ours")
+            .progress_chars("=> "),
+        );
+        new.set_message(label());
+        *bar = Some(crate::progress::add(new));
+    }
+    if let Some(bar) = bar {
         // The layout's own total, which the cooperative modes can make wrong, so
         // it is set every time rather than once
-        self.set_length(progress.total);
-        self.set_position(progress.bytes);
+        bar.set_length(progress.total);
+        bar.set_position(progress.bytes);
     }
 }
 

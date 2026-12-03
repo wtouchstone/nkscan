@@ -87,7 +87,7 @@ pub struct Axis {
 }
 
 impl Axis {
-    /// Equal ends mean no arbitrary range on this axis: the caller has to use the full [`boundary`](Self::boundary) width
+    /// Equal ends mean no arbitrary range on this axis (2-2-2-3). The firmware accepts a narrower window, so nkscan does not check this
     pub fn croppable(&self) -> bool {
         (self.address_range.last == 0) || (self.address_range.start != self.address_range.last)
     }
@@ -192,6 +192,12 @@ impl Address {
     pub fn registration_gap(&self, dpi: u16) -> u32 {
         let optical = u32::from(self.y_axis.optical_dpi).max(u32::from(self.x_axis.optical_dpi));
         u32::from(self.line_gap) / self.pitch_rule.snap(optical / u32::from(dpi).max(1))
+    }
+
+    /// The X window origins that the unit accepts. The firmware limits the X origin to the sensor width and ignores the address range, which is 0 to 8963 on an LS-9000 with a holder
+    pub fn x_origins(&self) -> RangeInclusive<u32> {
+        let start = self.x_axis.address_range.start;
+        (start..=start.max(u32::from(self.ccd_pixels).saturating_sub(1))).into()
     }
 }
 
@@ -514,5 +520,21 @@ mod tests {
         let reversed = parse(&p).coordinate_base;
         assert!(reversed.contains(CoordinateBase::X_ORIGIN_REVERSED));
         assert!(reversed.contains(CoordinateBase::Y_ORIGIN_REVERSED));
+    }
+
+    /// Each unit accepts an X origin across the full sensor width, whatever X maximum it reports
+    #[test]
+    fn the_x_origin_reaches_across_the_sensor() {
+        let origins = |unit: &str| {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/thumbnail_window")
+                .join(unit)
+                .join("page_c1.bin");
+            parse(&std::fs::read(path).expect("page")).x_origins()
+        };
+        assert_eq!(origins("ls4000"), (0..=3945).into());
+        assert_eq!(origins("ls50"), (0..=3945).into());
+        // LS-9000 firmware 1.02 accepts an X origin up to 9999 with all holders
+        assert_eq!(origins("ls9000"), (0..=9999).into());
     }
 }
