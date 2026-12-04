@@ -319,7 +319,7 @@ With infrared and Samples 2 in the three-line mode, the unit sends red,
 green, blue and infrared for each reading: 8 samples a feed position. Read
 as one infrared reading (7 samples), each channel moved one slot every
 position, and nkscan stopped after 7/8 of the data. Found on a real pass,
-2026-11-11 (nkcolor workspace, `diagnostics/ls8000-multisample/FINDINGS.md`).
+2026-11-11 on the LS-8000.
 Not yet checked on hardware with the fix. The padding the unit adds to each
 reading in this mode is not known. To report upstream once a scan confirms it.
 
