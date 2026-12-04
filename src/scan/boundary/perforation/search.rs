@@ -69,6 +69,10 @@ pub(crate) fn search(mut img: Gray, n: usize, negative: bool) -> Option<Vec<(i64
     let (mut starts, reliable) = search.detect(acc, &local);
     starts.sort_unstable();
     let starts = search.filter_by_pitch(starts, &reliable);
+    // `ComplementBoundary` needs one boundary or more. Thus no gap gives no frames.
+    if starts.is_empty() {
+        return Some(Vec::new());
+    }
     let starts = complement(&search.acc2, starts, n, &GEOMETRY, |p| {
         search.check_start(p, &search.acc2)
     });

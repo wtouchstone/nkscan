@@ -32,7 +32,6 @@ What this fork adds to upstream nkscan
 - The LS-8000 can autofocus on a frame you moved.
 - The LS-50 strip adapter gets its full thumbnail length when it reports
   zero.
-- The FH-835M and FH-835S holders are treated as 35 mm.
 
 ## Scanner
 

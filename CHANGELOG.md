@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## nkcolor fork (on 0.21.0)
+## nkcolor fork (on 0.21.1)
 
 These changes are local to the nkcolor fork. NKCOLOR.md explains each one.
 
@@ -31,10 +31,19 @@ These changes are local to the nkcolor fork. NKCOLOR.md explains each one.
 
 - An LS-8000 frame moved past its frame-table entry is autofocused rather than refused.
 - An LS-4x/LS-5x strip adapter that reports a zero Y maximum before its first thumbnail gets the documented transport span.
-- The FH-835M and FH-835S holders are 135.
 - The LS-8000 uses host metering despite its reserved AE bits, and cleans with the medium-format dust profile. An unrecognized scanner is refused for cleaning.
 - A `--superfine-pair` scan with more than one reading a line is scaled from its 16-bit average (0.19 sync).
 - The fork's LS-8000 infrared quirk is replaced by upstream's `INFRARED_FIRST_READING` (0.20 sync), which gives the LS-8000 the same decoding.
+
+## [0.21.1]
+
+### Fixed
+
+- For the FH-869M, FH-869S and FH-869G holders, `FilmFormat::choices` gives all five 120 formats: 645, 66, 67, 68 and 69. Before, it gave only 66, 67 and 69. Thus nkscan refused the automatic format for 6x4.5 film with `try: 66, 67, 69` (NegPy #1717).
+- For the FH-835M and FH-835S holders, the automatic format is 135. These are 35mm holders. Before, nkscan gave the 120 formats for them and refused the automatic format.
+- Frame discovery with no holder loaded stops with `No film or holder is loaded`. Before, the unit scanned its empty opening, and nkscan measured frames in that scan. The unit then refused the frame table with `05h-26h-00h`. This occurred when the user put a holder back in after an eject (NegPy #1766).
+- Frame discovery on a strip with no gap between frames measures no frames. Before, the frame search panicked with `index out of bounds: the len is 0 but the index is 0`. The cause was that the port of Nikon Scan's `ComplementBoundary` read the first boundary of an empty list (NegPy #1766).
+- In Python, a panic in a session call closes that session. Before, every later call on the session panicked with `PoisonError`, until the program restarted. `close` also works after a panic.
 
 ## [0.21.0]
 

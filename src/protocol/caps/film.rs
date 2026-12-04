@@ -96,7 +96,8 @@ impl FilmFormat {
     /// The format a holder ID implies, where the holder fixes it
     ///
     /// Returns `None` where the holder accepts more than one format, or where
-    /// the holder is unknown. Only a holder with a mask that selects the format fixes it
+    /// the holder is unknown. A holder fixes it when it is for one format only,
+    /// or when it has a mask that selects the format
     pub fn from_holder(holder_id: u8) -> Option<Self> {
         match holder_id {
             0x12 => Some(Self::F16),  // FH-816
@@ -117,9 +118,8 @@ impl FilmFormat {
     /// or is unknown. Used to offer the operator a choice
     pub fn choices_for_holder(holder_id: u8) -> Option<&'static [Self]> {
         match holder_id {
-            0x16 => Some(&[Self::F66, Self::F67, Self::F69]), // FH-869M
-            0x17 => Some(&[Self::F66, Self::F67, Self::F69]), // FH-869S
-            0x18 => Some(&[Self::F66, Self::F67, Self::F69]), // FH-869G
+            // Nikon Scan gives the Brownie holders all five 120 frame sizes (`CBrownieThumbManager::BaseFrameRect`)
+            0x16..=0x18 => Some(&[Self::F645, Self::F66, Self::F67, Self::F68, Self::F69]),
             _ => None,
         }
     }
@@ -284,11 +284,17 @@ mod tests {
 
     #[test]
     fn gr_holder_fixes_format() {
-        assert_eq!(FilmFormat::from_holder(0x14), Some(FilmFormat::F135));
-        assert_eq!(FilmFormat::from_holder(0x15), Some(FilmFormat::F135));
         assert_eq!(FilmFormat::from_holder(0x1A), Some(FilmFormat::F66));
         assert_eq!(FilmFormat::from_holder(0x1D), Some(FilmFormat::F69));
         assert_eq!(FilmFormat::from_holder(0x17), None);
+    }
+
+    /// The FH-835M and FH-835S are 35mm holders (LS-9000 table 2-2-2-2-1)
+    #[test]
+    fn a_35mm_holder_fixes_135() {
+        assert_eq!(FilmFormat::from_holder(0x14), Some(FilmFormat::F135));
+        assert_eq!(FilmFormat::from_holder(0x15), Some(FilmFormat::F135));
+        assert!(FilmFormat::choices_for_holder(0x15).is_none());
     }
 
     /// A custom length is for the 120 units, and no longer than 6x9 (#62)
@@ -316,7 +322,13 @@ mod tests {
         caps.address.holder_id = Some(0x17);
         assert_eq!(
             FilmFormat::choices(&caps),
-            [FilmFormat::F66, FilmFormat::F67, FilmFormat::F69]
+            [
+                FilmFormat::F645,
+                FilmFormat::F66,
+                FilmFormat::F67,
+                FilmFormat::F68,
+                FilmFormat::F69
+            ]
         );
         caps.address.holder_id = Some(0x1A);
         assert!(FilmFormat::choices(&caps).is_empty());
@@ -329,8 +341,8 @@ mod tests {
     #[test]
     fn strip_holder_offers_choices() {
         let choices = FilmFormat::choices_for_holder(0x17).unwrap();
-        assert!(choices.contains(&FilmFormat::F66));
-        assert!(choices.contains(&FilmFormat::F69));
+        assert!(choices.contains(&FilmFormat::F645));
+        assert!(choices.contains(&FilmFormat::F68));
         assert!(FilmFormat::choices_for_holder(0x1A).is_none());
     }
 }

@@ -56,7 +56,6 @@ Files: `src/bin/nkscan/cli.rs`, `src/bin/nkscan/scan.rs`,
 | Make cleaning and infrared retention exclusive | `scan --clean` conflicts with `scan --ir`; the Python `scan_frame` call rejects both together | Cleaning uses infrared internally. A later clean requests `--ir` without `--clean` and stores RGBI in nkcolor. |
 | Ignore false LS-8000 AE bits | `autoexpose::unit_autoexposure_kind` | The LS-8000 reports reserved D1h bits as AE and AE-with-white-balance support. Nikon Scan uses ordinary image passes. The fork forces host metering so it keeps the meter pixels. |
 | Reject incomplete frame output | `Error::IncompleteScan`; scan command exit failure | Do not turn a short scanner pass into a full-size TIFF with empty or repeated data. |
-| Treat FH-835M and FH-835S as 135 | `FilmFormat::from_holder(0x14 \| 0x15)` | The LS-9000 interface document lists both as 35 mm holders. Upstream offers them the 120 choices. |
 | Log the SET WINDOW records, focus mode and open failures | `NKSCAN_SET_WINDOW` lines; focus-mode lines; `device::probe` debug lines | Compare a run with a Nikon Scan capture without a USB trace. Show which focus a pass used. Say why a scanner path did not open. The scanner list and an unopened path are logged only when they change (`device::changed`): the Web UI lists scanners every second or two, and an idle server repeated both lines (user report, 2026-11-06). Test: `device::tests::a_repeated_value_is_logged_once`. |
 
 ### Meter record
@@ -503,6 +502,25 @@ behavior or offer something better:
   each line once, so the meter record's `bits=` keeps the unit's depth.
 
 ## Upstream reconciliation
+
+### 2026-12-04: merge of 0.21.1
+
+Upstream moved from `v0.21.0` to `v0.21.1` (`084fd96`), 5 commits. 0.21.1
+gives the FH-869M, FH-869S and FH-869G holders all five 120 formats (645,
+66, 67, 68, 69), makes 135 the automatic format for the FH-835M and FH-835S,
+refuses frame discovery when nothing is loaded, finds no frames (no panic)
+on a strip with no gap, and closes a Python session after a panic.
+
+| Conflict | Resolution |
+| --- | --- |
+| `caps/film.rs` `choices_for_holder`: the fork's three 120 choices; upstream's five | Upstream's. The fork's FH-835 change is now upstream's, so it leaves the fork-change table. |
+| README | The fork's README, without the FH-835 line. |
+| CHANGELOG | Both sections; the fork's FH-835 line goes. |
+
+Verification on 2026-12-04, macOS, no scanner, Rust 1.100: `cargo test -j 2
+--all-features` (237 library tests, 25 command-line tests, 1 doctest pass, 3
+hardware tests ignored), `cargo clippy --all-targets --all-features` and
+`cargo fmt --check` clean.
 
 ### 2026-12-02: merge of 0.21.0
 

@@ -109,6 +109,10 @@ pub(crate) fn search(
     // GetFrameByAccImage (100981a0)
     let (acc, forced) = gap_profile(colsum, img.h, 10);
     let starts = detect(&img, acc.clone(), acc.clone(), &geometry, head as i64);
+    // With no boundary, Nikon Scan's `ComplementBoundary` reads stale memory. Thus no gap gives no frames.
+    if starts.is_empty() {
+        return Some(Vec::new());
+    }
     let starts = complement(&acc, starts, n, &geometry, |p| check_start(&img, &acc, p));
     Some(finish(&img, &acc, starts, n, forced, &geometry, bound))
 }
