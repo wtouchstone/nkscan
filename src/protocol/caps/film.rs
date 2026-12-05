@@ -134,8 +134,21 @@ impl FilmFormat {
         }
     }
 
+    /// The format an LS-4x or LS-5x adapter implies, by the name the unit
+    /// gives it (the names `meter::crop` and `thumbnail` match). nkcolor fork:
+    /// the MA-21 mount adapter has no entry in [`Self::from_adapter`], but it
+    /// takes 35mm slides in mounts only
+    pub fn from_adapter_name(name: &str) -> Option<Self> {
+        match name {
+            "Mount" | "Feeder" | "Strip" | "6Strip" | "36Strip" => Some(Self::F135),
+            "240" => Some(Self::IX240),
+            _ => None,
+        }
+    }
+
     /// The format for whatever is loaded: `explicit` wins, and otherwise the
-    /// holder or adapter ID fixes or narrows it
+    /// holder or adapter ID fixes or narrows it. On an LS-4x or LS-5x, the
+    /// adapter's name fixes it where its ID does not
     ///
     /// `caps.identity.is_mf_scanner()` is what picks holder ID over adapter ID
     pub fn resolve(explicit: Option<Self>, caps: &super::Capabilities) -> Result<Self, Error> {
@@ -143,20 +156,28 @@ impl FilmFormat {
             return format.check(caps);
         }
 
-        let uses_adapter =
-            !caps.identity.is_mf_scanner() && caps.address.adapter_id.is_some_and(|id| id > 0);
-        let id = if uses_adapter {
+        let mf = caps.identity.is_mf_scanner();
+        let by_name = || {
+            caps.adapter
+                .as_deref()
+                .filter(|_| !mf)
+                .and_then(Self::from_adapter_name)
+        };
+        let uses_adapter = !mf && caps.address.adapter_id.is_some_and(|id| id > 0);
+        let Some(id) = (if uses_adapter {
             caps.address.connected_adapter
         } else {
             caps.address.holder_id
-        }
-        .ok_or_else(|| Error::Unsupported {
-            op: "film format",
-            reason: "no holder loaded; supply a format".into(),
-        })?;
+        }) else {
+            return by_name().ok_or_else(|| Error::Unsupported {
+                op: "film format",
+                reason: "no holder loaded; supply a format".into(),
+            });
+        };
 
         Self::from_holder(id)
             .or_else(|| Self::from_adapter(id))
+            .or_else(by_name)
             .ok_or_else(|| {
                 let choices = Self::choices_for_holder(id)
                     .map(|c| {
@@ -295,6 +316,33 @@ mod tests {
         assert_eq!(FilmFormat::from_holder(0x14), Some(FilmFormat::F135));
         assert_eq!(FilmFormat::from_holder(0x15), Some(FilmFormat::F135));
         assert!(FilmFormat::choices_for_holder(0x15).is_none());
+    }
+
+    /// nkcolor fork: the MA-21 mount adapter takes 35mm slides only, and the
+    /// unit names it "Mount" (user report, 2026-12-04: the Format list showed
+    /// "From holder" with an MA-21 on the LS-50)
+    #[test]
+    fn a_mount_adapter_fixes_135_by_its_name() {
+        assert_eq!(
+            FilmFormat::from_adapter_name("Mount"),
+            Some(FilmFormat::F135)
+        );
+        assert_eq!(
+            FilmFormat::from_adapter_name("240"),
+            Some(FilmFormat::IX240)
+        );
+        assert_eq!(FilmFormat::from_adapter_name("FH-869"), None);
+
+        let mut caps = crate::scan::window::tests::caps();
+        caps.identity.product = "LS-50 ED".into();
+        caps.address.holder_id = None;
+        caps.address.adapter_id = None;
+        caps.adapter = Some("Mount".into());
+        assert_eq!(
+            FilmFormat::resolve(None, &caps).ok(),
+            Some(FilmFormat::F135)
+        );
+        assert!(FilmFormat::choices(&caps).is_empty());
     }
 
     /// A custom length is for the 120 units, and no longer than 6x9 (#62)

@@ -346,7 +346,7 @@ pub struct PyCapabilities {
     /// offer to keep it
     thumbnail: bool,
     /// The film format the loaded holder or adapter sets, as `discover_frames` takes it.
-    /// `None` where it sets no format, or where the framing does not use a format
+    /// `None` where it sets no format. Set also where the framing does not use a format
     film_format: Option<String>,
     /// The film formats to offer for the loaded holder or adapter. Empty where it sets the
     /// format, or where the framing does not use a format
@@ -499,10 +499,10 @@ impl From<&RustCapabilities> for PyCapabilities {
             }
             .to_string(),
             thumbnail: framing.takes_thumbnail(caps),
-            film_format: measured
-                .then(|| FilmFormat::resolve(None, caps).ok())
-                .flatten()
-                .map(|f| f.to_string()),
+            // nkcolor fork: the format the holder sets is true of it also
+            // where the framing does not measure frames (the MA-21), so a
+            // caller can show it
+            film_format: FilmFormat::resolve(None, caps).ok().map(|f| f.to_string()),
             film_formats: match measured {
                 true => FilmFormat::choices(caps)
                     .iter()

@@ -104,7 +104,7 @@ class Capabilities:
     def film_format(self) -> typing.Optional[builtins.str]:
         r"""
         The film format the loaded holder or adapter sets, as `discover_frames` takes it.
-        `None` where it sets no format, or where the framing does not use a format
+        `None` where it sets no format. Set also where the framing does not use a format
         """
     @property
     def film_formats(self) -> builtins.list[builtins.str]:
