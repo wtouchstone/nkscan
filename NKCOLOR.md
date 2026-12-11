@@ -34,6 +34,7 @@ Files: `src/bin/nkscan/cli.rs`, `src/bin/nkscan/scan.rs`,
 | --- | --- | --- |
 | Save meter evidence | `scan --meter` | Keep each meter image, its exposure, the rectangle metering measured in it, the selected scan exposure, each SET WINDOW record, and the scanner setup records. |
 | Use the verified Nikon negative meter | `scan --nikon-meter` (requires `--meter` and `--film negative` or `--film mono`) | Meter as a color negative with upstream's Nikon Scan port, and refuse a scanner that no Nikon builder record verifies. Write `method=nikon-negative` in the meter record. With `--film mono` (LS-50 and LS-5000 only, 2026-11-09), meter with Nikon's black and white curve set, keep the three color channels in the scan TIFF instead of one gray, and write `method=nikon-monochrome-negative`. nkcolor inverts the three channels as Nikon Scan does for film type B&W. |
+| Infrared and cleaning on black and white negatives | `scan --film mono` with `--ir` or `--clean` (2026-12-05) | Upstream refuses this pair because silver grain stops infrared. Dye black and white films such as Ilford XP2 Super pass infrared as color negative does. Nikon's LS-5000 SDK names only Kodachrome as a film Digital ICE does not support (MAID3Ex 2.14). |
 | Use known exposures | `scan --exposure RED GREEN BLUE` | Repeat a measured acquisition without another meter pass. |
 | Scan at Nikon's LS-8000 exposures | `scan --nikon-exposures` (conflicts with `--exposure`) | Turn off [own film base exposure](#ls-8000-own-film-base-exposure) and scan an LS-8000 color negative at Nikon Scan's exposures. |
 | Select focus | `scan --focus X Y` and `scan --focus-position POSITION` | Use a point inside the frame or a known absolute lens position. |
@@ -352,8 +353,8 @@ short pass, and the Web UI no longer opens the unit while a scan runs.
 
 ## Frame reuse, manual offsets, overscan, and focus
 
-Files: `src/scan/frame.rs`, `src/scan/framing.rs`, `src/scan/focus.rs`, and
-`src/scan/thumbnail.rs`.
+Files: `src/scan/frame.rs`, `src/scan/framing.rs`, `src/scan/focus.rs`,
+`src/scan/register.rs`, and `src/scan/thumbnail.rs`.
 
 Upstream owns frame discovery and placement. In 0.13 it ported Nikon Scan's
 frame search (`scan::boundary`). It scans the rectangle it is given, registers
@@ -386,6 +387,23 @@ The fork adds beside it:
   Upstream's `framing::register` still acts only on perforation-framed units.
   Tests: `focus::tests` (three table cases) and the ignored hardware test
   `a_moved_frame_is_focused_rather_than_refused`.
+- `scan::register::published` (2026-12-04), called from upstream's
+  `Framing::Published` discovery after its thumbnail pass: each published
+  frame keeps its size and is centred on the window the thumbnail shows,
+  across the strip and along the feed, each frame on its own. One edge
+  places a window by the holder's median window size; a frame with no edge
+  takes its strip's median shift; a rectangle stays inside the address
+  range; a shift over 1000 addresses is refused. `Discovery.frames` and the
+  table are the placed rectangles, and each frame logs `placed a published
+  frame on its window` with both rectangles. Reason: a printed FH-835S on
+  the LS-8000 sat 0.5 to 2.8 mm off its published windows, by a different
+  amount for each strip and frame (user report, 2026-12-04). The Python
+  reference is nkcolor `diagnostics/fh835-thumbnails/register_prototype.py`;
+  on the 2026-12-04 strip the two give the same shifts, except frame 6
+  along the feed (54 addresses apart, a window past the end of the
+  thumbnail) and frames 1 to 6 across, where Rust keeps the rectangle on
+  the sensor. Tests: `scan::register::tests` (centred holder, each frame
+  its own shift, a window past the sensor end, a blank thumbnail).
 - `thumbnail::strip_height`: inside upstream's `thumbnail::area`, the strip
   adapter branch only. Tests: `an_ls50_empty_y_range_uses_the_full_sa21_transport`,
   `an_ls50_empty_y_range_uses_the_full_sa30_transport`,

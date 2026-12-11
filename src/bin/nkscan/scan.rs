@@ -145,12 +145,10 @@ async fn run_cancellable(session: &mut Session, args: cli::Scan) -> anyhow::Resu
         rediscover,
     } = args;
 
-    // Silver grains stop infrared as they stop light, so the mask a
-    // black and white negative returns is the picture again rather than
-    // the dust on it
-    if film == Film::MonochromeNegative && (ir || clean) {
-        bail!("--ir and --clean do not work on black and white negatives");
-    }
+    // nkcolor: --ir and --clean work with every film type. Dye black and
+    // white films (XP2 Super) pass infrared as colour negative does; Nikon's
+    // LS-5000 SDK names Kodachrome alone as a film Digital ICE does not
+    // support (MAID3Ex 2.14)
     if nikon_meter && !matches!(film, Film::Negative | Film::MonochromeNegative) {
         bail!("--nikon-meter only works with --film negative or --film mono");
     }

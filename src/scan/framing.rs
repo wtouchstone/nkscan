@@ -373,9 +373,8 @@ pub async fn discover_with(
 
     match mechanism {
         Framing::Published => {
-            let boundary = table(session.capabilities())?;
-            let found = boundary.frames.clone();
-            info!(frames = found.len(), "published frames");
+            let mut boundary = table(session.capabilities())?;
+            info!(frames = boundary.frames.len(), "published frames");
             let (thumbnail, line_pitch, column_addresses, row_addresses, base_density) =
                 if mechanism.takes_thumbnail(session.capabilities()) {
                     let pass = session.scan_thumbnail_with(samples, film, on).await?;
@@ -384,6 +383,15 @@ pub async fn discover_with(
                     let pitch = thumbnail::LinePitch::of(&pass);
                     let columns = pitch.column_addresses(caps, pass.cols);
                     let rows = thumbnail::row_addresses(caps, &pass);
+                    // nkcolor: centre each published frame on the window the
+                    // thumbnail shows (`scan::register`)
+                    boundary = super::register::published(
+                        caps,
+                        &pass.image(samples)?,
+                        &columns,
+                        &rows,
+                        &boundary,
+                    );
                     (
                         Some(pass),
                         Some(pitch),
@@ -394,6 +402,7 @@ pub async fn discover_with(
                 } else {
                     (None, None, None, None, None)
                 };
+            let found = boundary.frames.clone();
             Ok(Discovery {
                 table: FrameTable::Boundary(boundary),
                 frames: found,
@@ -559,9 +568,16 @@ pub fn overscan_rect(caps: &Capabilities, frame: Rect, margin: u32) -> Result<Re
             .min(maximum.max(extent));
         let extra = target.saturating_sub(extent);
         let preferred = start.saturating_sub(extra / 2);
+        let axis_max_start = range_end.saturating_sub(target).max(axis.address_range.start);
         let minimum_start = axis.address_range.start.max(end.saturating_sub(target));
-        let maximum_start = start.min(range_end.saturating_sub(target));
-        let expanded_start = preferred.clamp(minimum_start, maximum_start);
+        let maximum_start = start.min(axis_max_start);
+        let expanded_start = if minimum_start <= maximum_start {
+            preferred.clamp(minimum_start, maximum_start)
+        } else {
+            // A frame whose edge reaches past the scanner's address range
+            // crosses minimum_start and maximum_start; clamp to the valid axis.
+            preferred.clamp(axis.address_range.start, axis_max_start)
+        };
         (expanded_start, expanded_start.saturating_add(target))
     };
 
@@ -730,6 +746,33 @@ mod tests {
                 right: 9482,
             }
         );
+    }
+
+    #[test]
+    fn overscan_clamps_without_panicking_when_frame_reaches_past_axis() {
+        let mut plain = caps();
+        plain.address.x_axis.address_range = (518..=9481).into();
+        plain.address.x_axis.boundary = 8964;
+        // Frame starts before axis start and ends past axis end.
+        let past_start = Rect {
+            top: 3000,
+            left: 500,
+            bottom: 7000,
+            right: 4500,
+        };
+        let expanded_start = overscan_rect(&plain, past_start, 200).expect("overscan past start");
+        assert!(expanded_start.left >= 518);
+        assert!(expanded_start.right <= 9482);
+
+        let past_end = Rect {
+            top: 3000,
+            left: 6000,
+            bottom: 7000,
+            right: 9500,
+        };
+        let expanded_end = overscan_rect(&plain, past_end, 200).expect("overscan past end");
+        assert!(expanded_end.left >= 518);
+        assert!(expanded_end.right <= 9482);
     }
 
     #[test]
