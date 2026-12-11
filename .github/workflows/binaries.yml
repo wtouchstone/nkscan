@@ -33,14 +33,14 @@ jobs:
                       target: x86_64-pc-windows-msvc
                       rustflags: -C target-feature=+crt-static
                       ext: .exe
-                    - runner: macos-15
+                    - runner: macos-latest
                       target: aarch64-apple-darwin
                     # Cross-compiled from the arm64 runner above: no free Intel runner exists
-                    - runner: macos-15
+                    - runner: macos-latest
                       target: x86_64-apple-darwin
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             # rust-toolchain.toml names the channel and the targets, and rustup honors both
             # when cargo first runs, so there is no version here to drift from that file
@@ -64,7 +64,7 @@ jobs:
                      nkscan-${{ matrix.target }}${{ matrix.ext }}
 
             - name: Upload to release
-              uses: softprops/action-gh-release@v2
+              uses: softprops/action-gh-release@v3
               with:
                   tag_name: ${{ inputs.tag }}
                   files: nkscan-${{ matrix.target }}${{ matrix.ext }}

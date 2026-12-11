@@ -568,7 +568,9 @@ pub fn overscan_rect(caps: &Capabilities, frame: Rect, margin: u32) -> Result<Re
             .min(maximum.max(extent));
         let extra = target.saturating_sub(extent);
         let preferred = start.saturating_sub(extra / 2);
-        let axis_max_start = range_end.saturating_sub(target).max(axis.address_range.start);
+        let axis_max_start = range_end
+            .saturating_sub(target)
+            .max(axis.address_range.start);
         let minimum_start = axis.address_range.start.max(end.saturating_sub(target));
         let maximum_start = start.min(axis_max_start);
         let expanded_start = if minimum_start <= maximum_start {

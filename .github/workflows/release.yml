@@ -37,7 +37,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Compare
               env:
@@ -67,13 +67,13 @@ jobs:
                       manylinux: auto
                     - runner: windows-latest
                       target: x86_64-pc-windows-msvc
-                    - runner: macos-15
+                    - runner: macos-latest
                       target: aarch64-apple-darwin
-                    - runner: macos-15
+                    - runner: macos-latest
                       target: x86_64-apple-darwin
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Build wheel
               uses: PyO3/maturin-action@v1
@@ -83,7 +83,7 @@ jobs:
                   manylinux: ${{ matrix.manylinux || 'auto' }}
 
             - name: Upload wheel
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: wheel-${{ matrix.target }}
                   path: dist
@@ -93,7 +93,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Build sdist
               uses: PyO3/maturin-action@v1
@@ -102,7 +102,7 @@ jobs:
                   args: --out dist
 
             - name: Upload sdist
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: wheel-sdist
                   path: dist
@@ -113,14 +113,14 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Collect every wheel and the sdist
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   pattern: wheel-*
                   path: dist
                   merge-multiple: true
 
             - name: Upload to release
-              uses: softprops/action-gh-release@v2
+              uses: softprops/action-gh-release@v3
               with:
                   tag_name: ${{ inputs.tag || github.ref_name }}
                   files: dist/*

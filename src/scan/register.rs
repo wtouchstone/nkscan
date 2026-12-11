@@ -55,7 +55,10 @@ pub fn published(
         return table.clone();
     };
     let rows: Vec<f64> = rows[..signal.rows].iter().map(|&a| f64::from(a)).collect();
-    let columns: Vec<f64> = columns[..signal.cols].iter().map(|&a| f64::from(a)).collect();
+    let columns: Vec<f64> = columns[..signal.cols]
+        .iter()
+        .map(|&a| f64::from(a))
+        .collect();
 
     let edges: Vec<[Edges; 2]> = table
         .frames
@@ -262,7 +265,9 @@ impl Signal {
         let middle = (0..positions.len())
             .min_by(|&a, &b| {
                 let m = (low + high) / 2.0;
-                (positions[a] - m).abs().total_cmp(&(positions[b] - m).abs())
+                (positions[a] - m)
+                    .abs()
+                    .total_cmp(&(positions[b] - m).abs())
             })
             .unwrap_or(0);
         let limit = (high - low) / 2.0 + REACH;
@@ -430,8 +435,14 @@ mod tests {
     fn a_centred_holder_keeps_its_published_frames() {
         let placed = run(&windows(|_| (0, 0)));
         for (placed, published) in placed.frames.iter().zip(&published_table().frames) {
-            assert!(placed.left.abs_diff(published.left) <= 24, "{placed:?} {published:?}");
-            assert!(placed.top.abs_diff(published.top) <= 24, "{placed:?} {published:?}");
+            assert!(
+                placed.left.abs_diff(published.left) <= 24,
+                "{placed:?} {published:?}"
+            );
+            assert!(
+                placed.top.abs_diff(published.top) <= 24,
+                "{placed:?} {published:?}"
+            );
         }
     }
 
@@ -444,12 +455,25 @@ mod tests {
             (across - (n % 6) as i64 * 8, 120 + (n % 6) as i64 * 15)
         };
         let placed = run(&windows(shift));
-        for (n, (placed, published)) in placed.frames.iter().zip(&published_table().frames).enumerate() {
+        for (n, (placed, published)) in placed
+            .frames
+            .iter()
+            .zip(&published_table().frames)
+            .enumerate()
+        {
             let (dx, df) = shift(n);
             let x = i64::from(placed.left) - i64::from(published.left);
             let feed = i64::from(placed.top) - i64::from(published.top);
-            assert!((x - dx).abs() <= 24, "frame {}: across {x}, wanted {dx}", n + 1);
-            assert!((feed - df).abs() <= 24, "frame {}: feed {feed}, wanted {df}", n + 1);
+            assert!(
+                (x - dx).abs() <= 24,
+                "frame {}: across {x}, wanted {dx}",
+                n + 1
+            );
+            assert!(
+                (feed - df).abs() <= 24,
+                "frame {}: feed {feed}, wanted {df}",
+                n + 1
+            );
             assert_eq!(placed.right - placed.left, 4000);
             assert_eq!(placed.bottom - placed.top, 5904);
         }

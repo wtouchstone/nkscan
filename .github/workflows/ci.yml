@@ -33,7 +33,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install the toolchain rust-toolchain.toml names
               run: cargo --version
@@ -57,7 +57,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install the toolchain rust-toolchain.toml names
               run: cargo --version
@@ -65,7 +65,7 @@ jobs:
             # pyo3 needs an interpreter to build against, and --all-features is what will lint
             # the bindings when they come back. numpy is not needed: nothing here calls into it
             - name: Install Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: "3.13"
 
@@ -86,7 +86,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install the toolchain rust-toolchain.toml names
               run: cargo --version
@@ -132,7 +132,7 @@ jobs:
                     - aarch64-unknown-linux-gnu
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             # A target missing from rust-toolchain.toml is what fails this step
             - name: Install the toolchain rust-toolchain.toml names
@@ -154,7 +154,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install the toolchain rust-toolchain.toml names
               run: cargo --version
@@ -174,7 +174,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Install the toolchain rust-toolchain.toml names
               run: cargo --version
@@ -185,7 +185,7 @@ jobs:
             # pyo3 needs an interpreter to build against. numpy is not needed: the generator
             # reads type information rather than calling into it.
             - name: Install Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: "3.13"
 
@@ -209,7 +209,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Build wheel
               uses: PyO3/maturin-action@v1
@@ -221,7 +221,7 @@ jobs:
             # cp313 wheel. Both versions are installed to prove the point of abi3: one wheel
             # covers the floor and every interpreter after it.
             - name: Install the interpreters the wheel claims to support
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: |
                       3.13
