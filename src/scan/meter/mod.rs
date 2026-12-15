@@ -199,8 +199,11 @@ impl Metering {
             };
             // nkcolor: the LS-8000 has its own curve and its own form of the
             // analyzer. LS4000.md3 (LS-4000 and LS-40) is the same code with the
-            // same curve (ecn2_correction docs/research/35)
-            let ls8000 = self.film == Film::Negative
+            // same curve. Both modules load that single curve set for B&W
+            // negative (0x21) too (LS8000.md3:0x1003b0ef, LS4000.md3:0x10034f6f),
+            // while metering with the B&W pass factors (LS8000.md3:0x1003e4b1,
+            // 0x100d2670; ecn2_correction docs/research/35)
+            let ls8000 = matches!(self.film, Film::Negative | Film::MonochromeNegative)
                 && matches!(
                     caps.identity.model(),
                     Some(Model::Ls8000 | Model::Ls4000 | Model::Ls40)
@@ -210,10 +213,10 @@ impl Metering {
                 base: pick(base),
                 prescan: pick(&current),
                 base_density: self.base_density.unwrap_or(DEFAULT_BASE_DENSITY),
-                curve: match (self.film, &ls8000_curve) {
-                    (Film::MonochromeNegative, _) => &MONOCHROME_NEGATIVE,
-                    (_, Some(curve)) => curve,
-                    _ => &COLOR_NEGATIVE,
+                curve: match (&ls8000_curve, self.film) {
+                    (Some(curve), _) => curve,
+                    (None, Film::MonochromeNegative) => &MONOCHROME_NEGATIVE,
+                    (None, _) => &COLOR_NEGATIVE,
                 },
                 percentile: self.percentile,
             };
@@ -378,15 +381,25 @@ pub fn nikon_negative_supported(model: Option<Model>) -> bool {
 
 /// nkcolor: whether Nikon Scan's black and white negative meter is ported for `model`
 ///
-/// The LS-50 and LS-5000 share LS5000.md3, whose black and white curve set
-/// (`0x100ce978`) and pass factors (`0x100ced78`) [`negative`] uses for
-/// [`Film::MonochromeNegative`]. The rule is the color negative rule with
-/// those tables. No Nikon builder record of a black and white scan checks it
-/// yet. LS9000.md3 has the same black and white curve set and code. The
-/// LS-8000 and LS-4000 modules have no black and white curve set, so they are
-/// not covered.
+/// The LS-50, LS-5000 and LS-9000 use LS5000.md3 / LS9000.md3's black and white
+/// curve set (`0x100ce978`) and pass factors (`0x100ced78`). The LS-8000,
+/// LS-4000 and LS-40 modules (LS8000.md3:0x1003b0ef & 0x1003e4b1,
+/// LS4000.md3:0x10034f6f) use the same black and white pass factors
+/// (`0x100d2670` / `0x100bc8d8`) with their single colour-negative curve set
+/// (`0x100d2270` / `0x100bc4d8`) and LS-8000 analyzer. No Nikon builder record
+/// of a black and white scan checks these yet.
 pub fn nikon_monochrome_supported(model: Option<Model>) -> bool {
-    matches!(model, Some(Model::Ls50 | Model::Ls5000 | Model::Ls9000))
+    matches!(
+        model,
+        Some(
+            Model::Ls50
+                | Model::Ls5000
+                | Model::Ls8000
+                | Model::Ls9000
+                | Model::Ls4000
+                | Model::Ls40
+        )
+    )
 }
 
 /// The 35mm crop of Nikon Scan in prescan pixels, from the adapter, the holder and the film.
@@ -824,15 +837,54 @@ mod tests {
         assert!(!nikon_negative_supported(None));
     }
 
-    /// nkcolor: the black and white meter is ported from LS5000.md3 only
+    /// nkcolor: the black and white meter covers every ported scanner module
     #[test]
-    fn the_nikon_monochrome_meter_covers_the_ls5000_module_only() {
+    fn the_nikon_monochrome_meter_covers_every_ported_scanner_module() {
         assert!(nikon_monochrome_supported(Some(Model::Ls50)));
         assert!(nikon_monochrome_supported(Some(Model::Ls5000)));
-        assert!(!nikon_monochrome_supported(Some(Model::Ls8000)));
+        assert!(nikon_monochrome_supported(Some(Model::Ls8000)));
         assert!(nikon_monochrome_supported(Some(Model::Ls9000)));
-        assert!(!nikon_monochrome_supported(Some(Model::Ls4000)));
+        assert!(nikon_monochrome_supported(Some(Model::Ls4000)));
+        assert!(nikon_monochrome_supported(Some(Model::Ls40)));
         assert!(!nikon_monochrome_supported(None));
+    }
+
+    /// nkcolor: LS8000.md3 (0x1003e4b1, 0x1003b0ef) meters B&W negative (0x21)
+    /// with the B&W pass factors (0x100d2670) and the LS-8000 curve & analyzer
+    #[test]
+    fn an_ls8000_monochrome_negative_uses_bw_pass_factors_and_the_ls8000_curve() {
+        let (planes, width, height) = builder_record(
+            include_bytes!("../../../tests/data/nikon-builder-ls8000-20260910.bin"),
+            6,
+        );
+        let base = [277030, 338443, 280002];
+        let bw_metering = Metering {
+            format: Some(FilmFormat::F645),
+            own_film_base: false,
+            ..Metering::new(Film::MonochromeNegative)
+        };
+        // B&W pass-1 seed from LS8000.md3:0x100d2670 (1.86209 / 2.0893 / 2.0893)
+        let bw_seeded = bw_metering.seed(&ls8000_windows(&base), &base);
+        assert_eq!(bw_seeded, [515854, 707108, 585008]);
+
+        // Given the same prescan image and exposures, LS8000.md3 uses the same
+        // LS-8000 curve and analyzer for 0x20 and 0x21, so final exposures match
+        let color_metering = Metering {
+            format: Some(FilmFormat::F645),
+            own_film_base: false,
+            ..Metering::new(Film::Negative)
+        };
+        let color_seeded = color_metering.seed(&ls8000_windows(&base), &base);
+        let mut caps = unit();
+        caps.identity.product = "LS-8000 ED".into();
+        let img = record_image(&planes, width, height);
+        let bw_step = bw_metering
+            .step(&caps, &img, &ls8000_windows(&color_seeded), &base, 1)
+            .unwrap();
+        let color_step = color_metering
+            .step(&caps, &img, &ls8000_windows(&color_seeded), &base, 1)
+            .unwrap();
+        assert_eq!(bw_step, color_step);
     }
 
     /// nkcolor: the LS-5000 builder record of 2026-09-02 gets Nikon Scan's three exposures

@@ -212,17 +212,20 @@ LS-9000, which has LS5000.md3's black and white curve set.
 other unit. It meters as a color negative whatever `--film` or `film=` says, and
 per channel (white balance unlocked), as Nikon Scan meters a negative.
 
-Black and white negatives (2026-11-09). With `--film mono` or `film="mono"`,
-`nikon_negative_meter` keeps `Film::MonochromeNegative`: upstream's
+Black and white negatives (2026-11-09; LS-8000 / LS-4000 / LS-40 added
+2026-12-15). With `--film mono` or `film="mono"`, `nikon_negative_meter` keeps
+`Film::MonochromeNegative`: on the LS-50, LS-5000 and LS-9000, upstream's
 `negative::exposures` with `MONOCHROME_NEGATIVE` (LS5000.md3 `0x100ce978`) and
-the black and white pass factors (`0x100ced78`), per channel. Nikon Scan uses
-the same analyzer for film types `0x20` and `0x21`; only the curve set and the
-pass factors change (`diagnostics/nikon-bw-film-type/FINDINGS.md` in the
-nkcolor workspace). `meter::nikon_monochrome_supported` allows the LS-50 and
-LS-5000 only. No Nikon builder record of a black and white scan checks the
-result yet. The command line then writes the scan as three color channels
-(`write_frame` with `mono` false), because Nikon's black and white path inverts
-all three. Without `--nikon-meter`, `--film mono` still writes one gray plane.
+the black and white pass factors (`0x100ced78`), per channel; on the LS-8000,
+LS-4000 and LS-40, `ls8000::exposures` with the LS-8000 curve set
+(`LS8000.md3:0x1003b0ef`, `LS4000.md3:0x10034f6f`) and the same black and white
+pass factors (`LS8000.md3:0x1003e4b1`, `0x100d2670`).
+`meter::nikon_monochrome_supported` covers all six ported scanner models
+(LS-50, LS-5000, LS-8000, LS-9000, LS-4000, LS-40). No Nikon builder record of
+a black and white scan checks the result yet. The command line then writes the
+scan as three color channels (`write_frame` with `mono` false), because Nikon's
+black and white path inverts all three. Without `--nikon-meter`, `--film mono`
+still writes one gray plane.
 
 The measured rectangle (the crop) is upstream's: from the adapter, the holder
 and the film on a 35 mm unit, and from the format on the LS-8000 and LS-9000.
