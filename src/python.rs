@@ -160,8 +160,11 @@ impl PyDevice {
 /// Every scanner this library thinks it can drive
 #[gen_stub_pyfunction]
 #[pyfunction]
-fn list_devices() -> Vec<PyDevice> {
-    block_on(device::list()).into_iter().map(PyDevice).collect()
+fn list_devices(py: Python<'_>) -> Vec<PyDevice> {
+    py.detach(|| block_on(device::list()))
+        .into_iter()
+        .map(PyDevice)
+        .collect()
 }
 
 // ----- logging -----
