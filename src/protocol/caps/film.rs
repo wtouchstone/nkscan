@@ -213,24 +213,51 @@ impl FilmFormat {
         }
     }
 
-    /// Refuse a custom length that the unit cannot scan as one frame
+    /// Refuse a format that the unit or loaded holder cannot scan
     ///
-    /// A 35mm unit scans one gate, so a longer frame comes back at the gate length (#62)
+    /// A 35mm unit scans one gate, so a longer frame comes back at the gate length (#62).
+    /// A loaded holder with a fixed format or a specific list of formats rejects
+    /// incompatible formats instead of scanning the wrong height.
     fn check(self, caps: &super::Capabilities) -> Result<Self, Error> {
-        let Self::Custom(mm) = self else {
-            return Ok(self);
-        };
-        let longest = Self::F69.height_dots_4000();
-        if caps.identity.is_mf_scanner() && self.height_dots_4000() <= longest {
-            return Ok(self);
+        if let Self::Custom(mm) = self {
+            let longest = Self::F69.height_dots_4000();
+            if caps.identity.is_mf_scanner() && self.height_dots_4000() <= longest {
+                return Ok(self);
+            }
+            return Err(Error::Unsupported {
+                op: "film format",
+                reason: format!(
+                    "a custom length of {mm} mm needs an LS-8000/9000 and at most {} mm",
+                    longest * 254 / 40000
+                ),
+            });
         }
-        Err(Error::Unsupported {
-            op: "film format",
-            reason: format!(
-                "a custom length of {mm} mm needs an LS-8000/9000 and at most {} mm",
-                longest * 254 / 40000
-            ),
-        })
+        if caps.identity.is_mf_scanner()
+            && let Some(holder_id) = caps.address.holder_id
+        {
+            if let Some(fixed) = Self::from_holder(holder_id)
+                && self != fixed
+            {
+                return Err(Error::Unsupported {
+                    op: "film format",
+                    reason: format!("this holder requires format {fixed}, not {self}"),
+                });
+            }
+            if let Some(choices) = Self::choices_for_holder(holder_id)
+                && !choices.contains(&self)
+            {
+                let allowed = choices
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(Error::Unsupported {
+                    op: "film format",
+                    reason: format!("this holder accepts {allowed}, not {self}"),
+                });
+            }
+        }
+        Ok(self)
     }
 }
 
@@ -392,5 +419,17 @@ mod tests {
         assert!(choices.contains(&FilmFormat::F645));
         assert!(choices.contains(&FilmFormat::F68));
         assert!(FilmFormat::choices_for_holder(0x1A).is_none());
+    }
+
+    #[test]
+    fn a_120_holder_rejects_incompatible_135_format() {
+        let mut caps = crate::scan::window::tests::caps();
+        caps.identity.product = "LS-8000 ED".into();
+        caps.address.holder_id = Some(0x17); // FH-869S 120 strip holder
+        assert!(FilmFormat::resolve(Some(FilmFormat::F135), &caps).is_err());
+        assert_eq!(
+            FilmFormat::resolve(Some(FilmFormat::F645), &caps).unwrap(),
+            FilmFormat::F645
+        );
     }
 }

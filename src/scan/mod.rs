@@ -16,6 +16,7 @@ pub mod meter;
 pub mod pass;
 pub mod profile;
 pub mod register;
+pub mod stream;
 pub mod strip;
 pub mod thumbnail;
 pub mod window;
