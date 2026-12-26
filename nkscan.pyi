@@ -421,15 +421,6 @@ class Session:
         r"""
         Put the unit in the state a scan expects
         """
-    def calibrate_shading(self) -> builtins.bool:
-        r"""
-        Run the scanner's shading measurement, Nikon Scan's Calibrate
-        
-        The scanner measures its light source again, which corrects streaks
-        along the film travel. It can take about two minutes. The film is
-        staged again afterwards. Returns false when the scanner does not offer
-        it; `Capabilities.calibrate` says so in advance.
-        """
     def eject(self) -> builtins.bool:
         r"""
         Give back whatever is loaded, answering whether the unit did anything
@@ -437,6 +428,13 @@ class Session:
     def load(self) -> builtins.bool:
         r"""
         Take in whatever the adapter has waiting, answering whether anything came
+        """
+    def calibrate(self) -> None:
+        r"""
+        Measure the shading correction again, as the Calibrate button of Nikon Scan does
+        
+        Use this if scans show bands after the unit is on for a long time. It can take 2 minutes.
+        Raises `MediaError` if film or a holder is loaded
         """
     def discover_frames(self, format: typing.Optional[builtins.str] = None, film: typing.Optional[builtins.str] = None, progress: typing.Optional[typing.Any] = None) -> Discovery:
         r"""
@@ -463,7 +461,7 @@ class Session:
         or if the medium changed. Then call `discover_frames`. `format` and `film`
         are the arguments that `discover_frames` got
         """
-    def scan_frame(self, frame: tuple[builtins.int, builtins.int, builtins.int, builtins.int], dpi: typing.Optional[builtins.int] = None, samples: builtins.int = 1, superfine: builtins.bool = False, infrared: builtins.bool = False, clean: builtins.bool = False, clean_quality: builtins.str = 'normal', film: typing.Optional[builtins.str] = None, format: typing.Optional[builtins.str] = None, base_density: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, lock_white_balance: typing.Optional[builtins.bool] = None, positive: builtins.bool = False, nikon_negative_meter: builtins.bool = False, frame_offset: builtins.int = 0, exposures: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, focus: typing.Optional[typing.Union[builtins.int, tuple[builtins.float, builtins.float], typing.Literal['auto', 'hold']]] = None, progress: typing.Optional[typing.Any] = None, overscan: builtins.int = 0, full_width: builtins.bool = False) -> ScanResult:
+    def scan_frame(self, frame: tuple[builtins.int, builtins.int, builtins.int, builtins.int], dpi: typing.Optional[builtins.int] = None, samples: builtins.int = 1, superfine: builtins.bool = False, infrared: builtins.bool = False, clean: builtins.bool = False, clean_quality: builtins.str = 'normal', film: typing.Optional[builtins.str] = None, format: typing.Optional[builtins.str] = None, base_density: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, lock_white_balance: typing.Optional[builtins.bool] = None, positive: builtins.bool = False, nikon_negative_meter: builtins.bool = False, frame_offset: builtins.int = 0, exposures: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, focus: typing.Optional[typing.Union[builtins.int, tuple[builtins.float, builtins.float], typing.Literal['auto', 'hold']]] = None, progress: typing.Optional[typing.Any] = None, overscan: builtins.int = 0, full_width: builtins.bool = False, meter_area: typing.Optional[tuple[builtins.float, builtins.float, builtins.float, builtins.float]] = None) -> ScanResult:
         r"""
         Focus, meter, take the pass over `frame`, and optionally clean it
         
@@ -480,15 +478,19 @@ class Session:
         `Discovery.base_density`. `lock_white_balance` defaults to
         `Capabilities.locks_white_balance(film)`. `clean` uses infrared
         internally and cannot be combined with retained `infrared` output.
+        
+        `meter_area` is the part of `frame` to meter the visible channels on:
+        `(top, left, bottom, right)` in fractions of `frame`, with the same axes.
+        `None` uses the native area, which is Nikon Scan's.
+        
         nkcolor: `nikon_negative_meter` meters with Nikon Scan's negative rule
         for this unit, and refuses other units. `film="mono"` keeps Nikon's
-        black and white curve set (LS-50 and LS-5000 only); every other film is
-        metered as a color negative.
+        black and white curve set; every other film is metered as a color negative.
         Every host meter image comes back in `meter_passes`. `positive` and
         `frame_offset` are accepted and ignored: the rectangle given is the
         rectangle scanned
         """
-    def meter_frame(self, frame: tuple[builtins.int, builtins.int, builtins.int, builtins.int], infrared: builtins.bool = False, film: typing.Optional[builtins.str] = None, format: typing.Optional[builtins.str] = None, base_density: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, lock_white_balance: typing.Optional[builtins.bool] = None, progress: typing.Optional[typing.Any] = None) -> builtins.dict[builtins.str, builtins.int]:
+    def meter_frame(self, frame: tuple[builtins.int, builtins.int, builtins.int, builtins.int], infrared: builtins.bool = False, film: typing.Optional[builtins.str] = None, format: typing.Optional[builtins.str] = None, base_density: typing.Optional[tuple[builtins.float, builtins.float, builtins.float]] = None, lock_white_balance: typing.Optional[builtins.bool] = None, progress: typing.Optional[typing.Any] = None, meter_area: typing.Optional[tuple[builtins.float, builtins.float, builtins.float, builtins.float]] = None) -> builtins.dict[builtins.str, builtins.int]:
         r"""
         Meter `frame` and answer the exposures `scan_frame` would scan it at
         
@@ -496,8 +498,8 @@ class Session:
         the pass after it. Handing the result to `scan_frame` exposes any frame
         the way this one would be. `infrared` meters for a scan that takes the
         infrared plane or cleans, so the result carries that channel too.
-        `film`, `format`, `base_density` and `lock_white_balance` are
-        `scan_frame`'s
+        `film`, `format`, `base_density`, `lock_white_balance` and `meter_area`
+        are `scan_frame`'s
         """
     def focus_frame(self, frame: tuple[builtins.int, builtins.int, builtins.int, builtins.int], focus: typing.Optional[typing.Union[builtins.int, tuple[builtins.float, builtins.float], typing.Literal['auto', 'hold']]] = None, at: typing.Optional[tuple[builtins.float, builtins.float]] = None) -> tuple[builtins.str, typing.Optional[builtins.int]]:
         r"""

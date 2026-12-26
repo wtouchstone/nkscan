@@ -7,8 +7,8 @@ What this fork adds to upstream nkscan
 
 - Meters exactly like Nikon Scan on the LS-50, LS-5000 and LS-8000. The
   exposures match Nikon Scan's.
-- Meters black and white negatives the way Nikon Scan does (LS-50 and
-  LS-5000).
+- Meters black and white negatives the way Nikon Scan does (LS-50, LS-5000,
+  LS-9000, LS-8000, LS-4000 and LS-40).
 - The LS-8000 uses its own film curve for metering. Upstream uses the
   LS-9000 curve.
 - The LS-8000 gives each colour enough light for its own film base. The raw
@@ -27,16 +27,13 @@ What this fork adds to upstream nkscan
 - Moves a frame along or across the film.
 - Overscan: scans a margin around the frame.
 - Scans the whole sensor width, for 120 film with its border.
-- Focuses on a point you choose, at a fixed lens position, or again just
-  before the scan.
+- Focuses on a point you choose (`--focus X Y`) or again just before the scan.
 - The LS-8000 can autofocus on a frame you moved.
 - The LS-50 strip adapter gets its full thumbnail length when it reports
   zero.
 
 ## Scanner
 
-- Calibrate: Nikon Scan's Calibrate button. The scanner measures its light
-  again.
 - Super Fine pair: scans one frame in normal mode and in Super Fine mode.
 - In very dense film, each sensor line keeps its correction in the darkest
   values too. This has no effect on the LS-8000.
@@ -63,6 +60,6 @@ What this fork adds to upstream nkscan
 
 - Capture proxy: a small Windows file that records everything Nikon Scan
   sends to the scanner. We use it to check our results.
-- More Python calls: exposure range, Calibrate, thumbnail frames, metering
-  data, and cleaning a saved scan.
+- More Python calls: exposure range, `Capabilities.calibrate`, thumbnail
+  frames, metering data, and cleaning a saved scan.
 - This fork publishes nothing to crates.io or PyPI.

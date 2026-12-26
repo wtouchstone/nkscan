@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use nkscan::{
     protocol::{caps::film::FilmFormat, data::Rect},
-    scan::profile,
+    scan::{focus::Focus, profile},
 };
 use profile::Film;
 use std::{path::PathBuf, str::FromStr, sync::LazyLock};
@@ -91,10 +91,17 @@ pub enum Action {
     Dump(Dump),
     /// Eject the loaded film or holder
     Eject(Eject),
-    /// Measure the scanner's light source again (Nikon Scan's Calibrate)
+    /// Measure the shading correction again, if scans show bands. Remove the film first
     Calibrate(Calibrate),
     /// Clean a saved scan with its infrared file. No scanner needed.
     Clean(Clean),
+}
+
+/// Measure the shading correction again
+#[derive(clap::Args)]
+pub struct Calibrate {
+    /// The scanner to calibrate. Optional, will default to the first found.
+    pub device: Option<String>,
 }
 
 /// Clean a saved 16-bit RGB scan with the infrared file saved beside it
@@ -124,13 +131,6 @@ pub struct Clean {
 #[derive(clap::Args)]
 pub struct Eject {
     /// The scanner to eject. Optional, will default to the first found.
-    pub device: Option<String>,
-}
-
-/// Recalibrate the scanner's light source
-#[derive(clap::Args)]
-pub struct Calibrate {
-    /// The scanner to calibrate. Optional, will default to the first found.
     pub device: Option<String>,
 }
 
@@ -165,6 +165,10 @@ pub struct Scan {
     #[arg(long)]
     pub lock_ae: bool,
 
+    /// Autoexpose on a smaller area in the center of the frame. This is the fraction to cut off the width and height of the native area, from 0 to 0.99
+    #[arg(long, default_value_t = 0.0, value_parser = parse_meter_crop)]
+    pub meter_crop: f64,
+
     /// Keep each meter image and a text record of all exposure values
     #[arg(long)]
     pub meter: bool,
@@ -183,20 +187,9 @@ pub struct Scan {
     #[arg(long, num_args = 3, value_names = ["RED", "GREEN", "BLUE"])]
     pub exposure: Vec<u32>,
 
-    /// Autofocus at this X Y point inside each frame. Values run from 0 at the
-    /// top or left edge to 1 at the bottom or right edge.
-    #[arg(
-        long,
-        num_args = 2,
-        value_names = ["X", "Y"],
-        value_parser = parse_focus_fraction,
-        conflicts_with = "focus_position"
-    )]
-    pub focus: Vec<f32>,
-
-    /// Move the lens to this absolute position and skip autofocus
-    #[arg(long, conflicts_with = "focus")]
-    pub focus_position: Option<u16>,
+    /// How to focus each frame: auto, hold to leave the lens where it is, a lens position to drive it to, or an X Y point (0 to 1) inside each frame
+    #[arg(long, num_args = 1..=2, value_name = "FOCUS")]
+    pub focus: Vec<String>,
 
     /// Run autofocus again after metering, immediately before each full scan
     #[arg(long)]
@@ -310,6 +303,39 @@ pub enum CleanQuality {
     Fine,
 }
 
+/// The fraction that `--meter-crop` cuts off
+fn parse_meter_crop(flag: &str) -> Result<f64, String> {
+    flag.parse()
+        .ok()
+        .filter(|crop| (0.0..=0.99).contains(crop))
+        .ok_or_else(|| format!("'{flag}' is not a number from 0 to 0.99"))
+}
+
+/// A single-value `--focus` flag: a mode by name, or a lens position
+fn parse_focus(flag: &str) -> Result<Focus, String> {
+    match flag {
+        "auto" => Ok(Focus::default()),
+        "hold" => Ok(Focus::Hold),
+        _ => flag
+            .parse()
+            .map(Focus::At)
+            .map_err(|_| format!("'{flag}' is not auto, hold or a lens position")),
+    }
+}
+
+/// Parse `--focus` values: omitted, one upstream value (`auto`, `hold`, or lens position), or two frame fractions `X Y`
+pub fn parse_focus_args(values: &[String]) -> Result<Focus, String> {
+    match values {
+        [] => Ok(Focus::default()),
+        [flag] => parse_focus(flag),
+        [x, y] => Ok(Focus::Auto {
+            at: (parse_focus_fraction(x)?, parse_focus_fraction(y)?),
+            color: None,
+        }),
+        _ => Err("expected auto, hold, a lens position, or X Y".to_string()),
+    }
+}
+
 /// A log level flag, by name
 pub fn parse_log_level(flag: &str) -> Result<LevelFilter, String> {
     flag.parse()
@@ -331,15 +357,52 @@ fn parse_focus_fraction(flag: &str) -> Result<f32, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Action, Cli, parse_base_density, parse_focus_fraction, parse_frame_offset, parse_frame_rect,
+        Action, Cli, parse_base_density, parse_focus_args, parse_focus_fraction,
+        parse_frame_offset, parse_frame_rect,
     };
     use clap::Parser;
-    use nkscan::protocol::{caps::film::FilmFormat, data::Rect};
+    use nkscan::{
+        protocol::{caps::film::FilmFormat, data::Rect},
+        scan::focus::Focus,
+    };
 
     #[test]
     fn calibrate_is_its_own_command() {
         let cli = Cli::try_parse_from(["nkscan", "calibrate"]).unwrap();
         assert!(matches!(cli.action, Action::Calibrate(_)));
+    }
+
+    #[test]
+    fn focus_accepts_upstream_modes_and_fork_point() {
+        let parse = |args: &[&str]| {
+            let Action::Scan(scan) = Cli::try_parse_from(args).unwrap().action else {
+                panic!("scan action");
+            };
+            parse_focus_args(&scan.focus)
+        };
+        assert_eq!(parse(&["nkscan", "scan"]), Ok(Focus::default()));
+        assert_eq!(
+            parse(&["nkscan", "scan", "--focus", "auto"]),
+            Ok(Focus::default())
+        );
+        assert_eq!(
+            parse(&["nkscan", "scan", "--focus", "hold"]),
+            Ok(Focus::Hold)
+        );
+        assert_eq!(
+            parse(&["nkscan", "scan", "--focus", "120"]),
+            Ok(Focus::At(120))
+        );
+        assert_eq!(
+            parse(&["nkscan", "scan", "--focus", "0.25", "0.75"]),
+            Ok(Focus::Auto {
+                at: (0.25, 0.75),
+                color: None,
+            })
+        );
+        assert!(parse(&["nkscan", "scan", "--focus", "center"]).is_err());
+        assert!(parse(&["nkscan", "scan", "--focus", "auto", "0.5"]).is_err());
+        assert!(parse(&["nkscan", "scan", "--focus", "1.1", "0.5"]).is_err());
     }
 
     #[test]

@@ -37,7 +37,7 @@ Files: `src/bin/nkscan/cli.rs`, `src/bin/nkscan/scan.rs`,
 | Infrared and cleaning on black and white negatives | `scan --film mono` with `--ir` or `--clean` (2026-12-05) | Upstream refuses this pair because silver grain stops infrared. Dye black and white films such as Ilford XP2 Super pass infrared as color negative does. Nikon's LS-5000 SDK names only Kodachrome as a film Digital ICE does not support (MAID3Ex 2.14). |
 | Use known exposures | `scan --exposure RED GREEN BLUE` | Repeat a measured acquisition without another meter pass. |
 | Scan at Nikon's LS-8000 exposures | `scan --nikon-exposures` (conflicts with `--exposure`) | Turn off [own film base exposure](#ls-8000-own-film-base-exposure) and scan an LS-8000 color negative at Nikon Scan's exposures. |
-| Select focus | `scan --focus X Y` and `scan --focus-position POSITION` | Use a point inside the frame or a known absolute lens position. |
+| Select focus | `scan --focus X Y` (extends upstream's `scan --focus auto\|hold\|POSITION`) | Use a point inside the frame; upstream 0.22.0 replaced the fork's `--focus-position`. |
 | Refocus before the scan | `scan --refocus-before-scan` | Run autofocus after metering and immediately before the full pass. |
 | Reuse detected rectangles | repeatable `scan --frame-rect-for FRAME:TOP:LEFT:BOTTOM:RIGHT` | Avoid another strip thumbnail and frame search. Use `--frames` to select entries. Upstream's `frame::at_frame` registers each rectangle against the table the unit holds. Metering uses the film base from `--base-density`, or Nikon Scan's default base density without it. |
 | Meter with the thumbnail's film base | `scan --base-density RED GREEN BLUE` (requires `--frame-rect-for`) | A run that reuses rectangles takes no thumbnail, so it metered against Nikon Scan's default base. The Web UI passes the base that its thumbnail pass measured (`Discovery.base_density`), so metering matches upstream, which meters every frame against the base its own thumbnail measured. Each value is a finite density from 0 to 4. Reason: on a Fuji roll developed in ECN-2, the default base gave red 9% and blue 28% less light than the measured base, and the raw film base read green (2026-10-29). Test: `cli::tests::a_reused_thumbnail_carries_its_film_base`. |
@@ -52,7 +52,7 @@ Files: `src/bin/nkscan/cli.rs`, `src/bin/nkscan/scan.rs`,
 | Log submitted geometry | `NKSCAN_FRAME_REQUEST` and `NKSCAN_FRAME_POSITION` | Trace the detected rectangle, user adjustment, submitted rectangle, the full pass rectangle, and whether the pass completed. |
 | Log the scanner lifecycle | `nkscan started`, `nkscan finished` and `nkscan failed` lines; session open and close lines | Show which nkscan process held the scanner and whether it ended. On Windows, log driver refusals, bus faults, slow commands, and every 30 s while a command still waits on `scsiscan.sys`. |
 | Use the complete thumbnail height | automatic thumbnail window setting (`thumbnail::strip_height`) | When an LS-4x/LS-5x strip adapter reports a zero Y maximum before discovery, use the documented `(maximum frame count + 2) × gate length` transport span. |
-| Calibrate on request | `nkscan calibrate`, Python `Session.calibrate_shading()` and `Capabilities.calibrate` | Nikon Scan's Calibrate button: the scanner measures its light source again, for streaks along the film travel. Nikon never sends it before a scan, so nkscan does not either. |
+| Calibrate capability flag | Python `Capabilities.calibrate` | Report whether the unit supports upstream's `calibrate` (0.22.0 replaced the fork's `nkscan calibrate` command and `Session::calibrate_shading`). |
 | Clean with a verified profile | `clean::profile_for` | The LS-8000 takes the medium-format profile it shares with the LS-9000. An unrecognized scanner is refused instead of cleaned with the LS-9000 profile. |
 | Make cleaning and infrared retention exclusive | `scan --clean` conflicts with `scan --ir`; the Python `scan_frame` call rejects both together | Cleaning uses infrared internally. A later clean requests `--ir` without `--clean` and stores RGBI in nkcolor. |
 | Ignore false LS-8000 AE bits | `autoexpose::unit_autoexposure_kind` | The LS-8000 reports reserved D1h bits as AE and AE-with-white-balance support. Nikon Scan uses ordinary image passes. The fork forces host metering so it keeps the meter pixels. |
@@ -526,6 +526,22 @@ behavior or offer something better:
   each line once, so the meter record's `bits=` keeps the unit's depth.
 
 ## Upstream reconciliation
+
+### 2026-12-26: merge of 0.22.0
+
+Upstream moved from `v0.21.1` to `v0.22.0` and one `.gitignore` commit (`ccb3108`), 9 commits. 0.22.0 adds `--focus auto|hold|POSITION` (#49), `--meter-crop` and `Metering::area` / `meter_area` (#74), `nkscan calibrate` / `Session::calibrate` / Python `calibrate`, power-on restart retry in `Session::open` (#69), `fearless_simd` for dust removal, and Rust 1.101. `upstream/main` was merged into `main`.
+
+| Conflict / redundant fork change | Resolution |
+| --- | --- |
+| `nkscan calibrate` (`src/bin/nkscan/calibrate.rs`), `Session::calibrate_shading`, Python `Session.calibrate_shading` | Removed; replaced by upstream's `nkscan calibrate`, `Session::calibrate`, and Python `Session.calibrate`. Python `Capabilities.calibrate` stays so `nkcolor-webui` knows whether to enable the Calibrate button. |
+| `scan --focus-position` and `scan --focus X Y` vs upstream `scan --focus auto\|hold\|POSITION` | Removed `--focus-position`. `--focus` accepts 1 or 2 values: upstream's `auto`, `hold`, or `<POSITION>` (1 value), or the fork's `X Y` frame point (2 values). Test: `cli::tests::focus_accepts_upstream_modes_and_fork_point`. |
+| `session/mod.rs` `Session::open` | Upstream's `wait_for_start` with the fork's `info!` level on stale-scan abort. |
+| `scan/autoexpose.rs` `AutoExposure::choose` | Combined upstream's `metering.area.check()` and default-area gate with the fork's `unit_autoexposure_kind`. |
+| `scan/meter/mod.rs` `crop` | Upstream's `crop` and `native_crop`, with `crop` kept `pub(crate)` for meter evidence. |
+| `python.rs` `scan_frame` | Kept both upstream's `meter_area` and the fork's `overscan` and `full_width`; regenerated `nkscan.pyi` via `stub_gen`. |
+| `README.md`, `CHANGELOG.md` | Kept the fork's README without the removed calibrate/focus-position items; kept both sections in `CHANGELOG.md`. |
+
+Verification on 2026-12-26, Windows, no scanner, Rust 1.101.0: `cargo test --all-features` (254 library tests, 26 command-line tests, 1 doctest pass, 3 hardware tests ignored), `cargo run --features python --bin stub_gen`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo fmt --check` clean.
 
 ### 2026-12-04: merge of 0.21.1
 

@@ -12,7 +12,7 @@ use crate::{
         window::{Channel, Flags, Window},
     },
     scan::{
-        meter::{Metering, prescan_divisor},
+        meter::{Area, Metering, prescan_divisor},
         pass::Pass,
     },
 };
@@ -120,11 +120,15 @@ impl AutoExposure {
     ///
     /// No unit seen sets [`ScanKind::AE`] or `AE_WB`, so the two unit-side branches are not tested on hardware
     pub(crate) fn choose(caps: &Capabilities, metering: &Metering) -> Result<Self, Error> {
-        if let Some(kind) = unit_autoexposure_kind(
-            caps.identity.model(),
-            caps.set_window.kind,
-            metering.lock_white_balance,
-        ) {
+        metering.area.check()?;
+        // The unit cannot be told an area
+        if metering.area == Area::default()
+            && let Some(kind) = unit_autoexposure_kind(
+                caps.identity.model(),
+                caps.set_window.kind,
+                metering.lock_white_balance,
+            )
+        {
             return Ok(Self::Unit(kind));
         }
 

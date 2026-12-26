@@ -24,7 +24,9 @@ use crate::{
         curves::Curves,
         data::{CooperativeAction, FrameTable, Op, Operation},
         mode,
-        sense::{Activity, Change, Coop, Fault, Intervention, Outcome, Refusal, interpret},
+        sense::{
+            Activity, Change, Coop, Failure, Fault, Intervention, Outcome, Refusal, interpret,
+        },
     },
     transport::{self, Completion, Data, Transport},
 };
@@ -56,6 +58,10 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to wait before asking a busy unit again
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How often to ask a unit that failed to start whether it has started again. The restart takes
+/// several seconds, so one second adds little time
+const RESTART_INTERVAL: Duration = Duration::from_secs(1);
+
 /// A unit that keeps asking is not going to start, so cap the re-issues
 ///
 /// It asks for one job at a time and walks a list of them: a 666 dpi multi-line
@@ -68,6 +74,9 @@ const MAX_COOPERATION: usize = 16;
 
 /// Long enough for a full-length stage move
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Nikon Scan says that the calibration takes 2 minutes, and this leaves a margin
+const CALIBRATION_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What one chunk of a pass already in flight gets
 ///
@@ -117,30 +126,7 @@ impl Session {
             unread: None,
             medium_changes: 0,
         };
-        // INQUIRY answers while the unit is still initializing, so probing says
-        // nothing about readiness. Everything below is a real command, and a
-        // cold unit would spend the whole of the first one's budget not ready.
-        //
-        // An empty unit answers this with no medium, which is a state to open
-        // in rather than a failure: the caller is the one who decides whether
-        // to wait for something to be loaded
-        match session.test_unit_ready(READY_TIMEOUT).await {
-            Ok(()) => {}
-            Err(Error::Media(Intervention::NoMedium)) => debug!("nothing is loaded"),
-            // A scan the last process holding the unit never read to the end
-            // stays valid and refuses everything, TEST UNIT READY included,
-            // until it is stopped. `abort()` is 2-13's unconditional stop, the
-            // same recovery `stop_stale_scan` below reaches for at this same
-            // sense code, just against a command that can trip over it first
-            Err(Error::Device(fault))
-                if matches!(*fault, Fault::Rejected(Refusal::OutOfSequence, _)) =>
-            {
-                info!("a scan was still valid from the last process, stopping it");
-                session.abort().await?;
-                session.test_unit_ready(READY_TIMEOUT).await?;
-            }
-            Err(e) => return Err(e),
-        }
+        session.wait_for_start().await?;
         // Before RESERVE UNIT, not after: a scan the last program left open
         // refuses that too, and a refusal there is one nothing recovers from
         session.stop_stale_scan().await?;
@@ -157,6 +143,46 @@ impl Session {
 
         info!(reserved = session.reserved, "scanner session opened");
         Ok(session)
+    }
+
+    /// Wait until the unit answers TEST UNIT READY
+    ///
+    /// INQUIRY answers while the unit initializes, so probing does not show that the unit is ready.
+    /// A cold unit would use all of the next command's timeout before it is ready.
+    ///
+    /// An empty unit answers with no medium. That is not a failure: the caller decides whether to
+    /// wait for film
+    async fn wait_for_start(&mut self) -> Result<(), Error> {
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            match self.test_unit_ready(READY_TIMEOUT).await {
+                Ok(()) => return Ok(()),
+                Err(Error::Media(Intervention::NoMedium)) => {
+                    debug!("nothing is loaded");
+                    return Ok(());
+                }
+                // A scan that the last process did not read to the end refuses every command until ABORT (2-13) stops it
+                Err(Error::Device(fault))
+                    if matches!(*fault, Fault::Rejected(Refusal::OutOfSequence, _)) =>
+                {
+                    info!("a scan was still valid from the last process, stopping it");
+                    self.abort().await?;
+                    return self.test_unit_ready(READY_TIMEOUT).await;
+                }
+                // A unit that fails to start reports 02h-04h-02h, then starts again by itself
+                Err(Error::Device(fault))
+                    if matches!(*fault, Fault::Reported(Failure::Mechanism, _))
+                        && Instant::now() < deadline =>
+                {
+                    debug!(
+                        ?fault,
+                        "the unit did not start, waiting while it starts again"
+                    );
+                    sleep(RESTART_INTERVAL).await;
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// Whether a holder is loaded
@@ -218,25 +244,6 @@ impl Session {
             }
         }
         Ok(())
-    }
-
-    /// Run the scanner's shading measurement, Nikon Scan's Calibrate (B0h)
-    ///
-    /// The unit measures and applies its own shading correction; this asks it
-    /// to measure again, for streaks along the film travel. Nikon offers it as
-    /// a button and does not send it before a scan. Answers `false` when the
-    /// unit does not advertise the operation. Nikon gives about two minutes on
-    /// the LS-8000 and LS-9000, inside `MOVE_TIMEOUT`.
-    pub async fn calibrate_shading(&mut self) -> Result<bool, Error> {
-        if !self.caps.features.execute.supports(Op::SetupShading) {
-            debug!("this unit has no shading calibration operation");
-            return Ok(false);
-        }
-        info!("calibrating scanner shading");
-        self.execute(Op::SetupShading, Operation::default(), MOVE_TIMEOUT)
-            .await?;
-        info!("scanner shading calibration complete");
-        Ok(true)
     }
 
     /// Run a command that some units will not have, answering whether it ran
@@ -382,6 +389,35 @@ impl Session {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Measure the shading correction again, as the Calibrate button of Nikon Scan does
+    ///
+    /// The correction makes the light and the CCD pixels even. It drifts with the temperature
+    /// of the unit, and the drift shows as bands in the scan. Nikon Scan ejects the film first only
+    /// for the IA-20 (LS5000.md3 Mac `10100da0`). This refuses loaded film on each adapter, so that
+    /// no film is in the light and the caller decides when the film moves
+    pub async fn calibrate(&mut self) -> Result<(), Error> {
+        if !self.caps.features.execute.supports(Op::SetupShading) {
+            return Err(Error::Unsupported {
+                op: "calibration",
+                reason: "this unit does not offer it".into(),
+            });
+        }
+        if self.media_loaded().await? {
+            return Err(Error::Media(Intervention::MediumLoaded));
+        }
+        match self
+            .execute(Op::SetupShading, Operation::default(), CALIBRATION_TIMEOUT)
+            .await
+        {
+            // TEST UNIT READY reports the empty gate when the operation is complete
+            Ok(()) | Err(Error::Media(Intervention::NoMedium)) => {}
+            Err(e) => return Err(e),
+        }
+        // Nikon Scan also reads the curves again here
+        self.fetch_curves().await;
+        Ok(())
     }
 
     /// Stop an unread pass and release the unit. A browser cannot do this in `Drop`
@@ -817,6 +853,94 @@ mod tests {
             })
         ));
         assert_eq!(scans.load(Ordering::Relaxed), 2);
+    }
+
+    /// A session on a unit with or without film, and the operations that it was sent
+    fn gate(loaded: bool) -> (Session, Arc<std::sync::Mutex<Vec<u8>>>) {
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let (mut session, _) = asking(|| None);
+        session.caps.frames = None;
+        session.caps.ccd = None;
+        session.caps.features.execute =
+            crate::protocol::caps::other::ExecuteOps::of(&[Op::SetupShading]);
+        session.transport = Box::new(Unit(move |cdb: &[u8], _: &mut [u8]| {
+            let empty = match cdb[0] {
+                0x00 => !loaded,
+                0xE0 => {
+                    log.lock().unwrap().push(cdb[2]);
+                    false
+                }
+                0xC1 => false,
+                _ => panic!("the unit was not expecting {cdb:02X?}"),
+            };
+            Completion {
+                status: if empty {
+                    Status::CheckCondition
+                } else {
+                    Status::Good
+                },
+                sense: empty.then(|| Sense {
+                    key: 0x02,
+                    asc: 0x3A,
+                    ascq: 0x00,
+                    tsc: Some(0x01),
+                    ili: false,
+                    information: None,
+                    raw: Vec::new(),
+                }),
+                transferred: 0,
+            }
+        }));
+        (session, sent)
+    }
+
+    /// A unit that fails to start is waited for while it starts again
+    #[test]
+    fn open_waits_while_a_unit_starts_again() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let (mut session, _) = asking(|| None);
+        session.transport = Box::new(Unit(move |cdb: &[u8], _: &mut [u8]| {
+            assert_eq!(cdb[0], 0x00, "only TEST UNIT READY is expected");
+            let failed = count.fetch_add(1, Ordering::Relaxed) < 2;
+            Completion {
+                status: if failed {
+                    Status::CheckCondition
+                } else {
+                    Status::Good
+                },
+                sense: failed.then(|| Sense {
+                    key: 0x02,
+                    asc: 0x04,
+                    ascq: 0x02,
+                    tsc: None,
+                    ili: false,
+                    information: None,
+                    raw: Vec::new(),
+                }),
+                transferred: 0,
+            }
+        }));
+        block_on(session.wait_for_start()).expect("the unit started the second time");
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn calibration_refuses_loaded_film_and_sends_nothing() {
+        let (mut session, sent) = gate(true);
+        assert!(matches!(
+            block_on(session.calibrate()),
+            Err(Error::Media(Intervention::MediumLoaded))
+        ));
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_empty_unit_measures_its_shading() {
+        let (mut session, sent) = gate(false);
+        block_on(session.calibrate()).expect("the gate is empty");
+        assert_eq!(*sent.lock().unwrap(), [0xB0]);
     }
 
     /// Two jobs that alternate with no end stop at the cap

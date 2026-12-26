@@ -5,18 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## nkcolor fork (on 0.21.1)
+## nkcolor fork (on 0.22.0)
 
 These changes are local to the nkcolor fork. NKCOLOR.md explains each one.
 
 ### Added
 
 - `scan --meter` saves each meter image, its exposure, its measured rectangle (`analyzer_rect=`), every SET WINDOW record and the 8Dh setup records (`format=nkscan-meter-v2`). `Session::setup_record` returns the raw setup bytes. `Session::autoexpose_frame_evidence_with` and `autoexpose_with_evidence` return the meter passes.
-- `scan --nikon-meter` and `scan_frame(nikon_negative_meter=True)` meter as a color negative with upstream's Nikon Scan port, on the LS-50, LS-5000 and LS-8000 only. `ScanResult.meter_passes` and `meter_startup_exposures` keep the evidence. With `--film mono` on the LS-50 and LS-5000 they meter with Nikon's black and white curve set, the scan keeps three channels, and the meter record says `method=nikon-monochrome-negative`.
+- `scan --nikon-meter` and `scan_frame(nikon_negative_meter=True)` meter as a color negative with upstream's Nikon Scan port, on the LS-50, LS-5000 and LS-8000 only. `ScanResult.meter_passes` and `meter_startup_exposures` keep the evidence. With `--film mono` they meter with Nikon's black and white curve set, the scan keeps three channels, and the meter record says `method=nikon-monochrome-negative`.
 - `meter::ls8000`: the LS-8000 film curve and analyzer from LS8000.md3. Upstream's metering uses it for color negatives on the LS-8000.
 - An LS-8000 color negative is scanned with each channel exposed to its own film base, so the raw film base is neutral. Nikon Scan's exposures go to the meter record (`nikon_final=`), `MeteringEvidence::nikon_exposures` and Python `ScanResult.meter_nikon_exposures`. `scan --nikon-exposures` scans at Nikon's exposures.
-- `scan --exposure`, `--focus`, `--focus-position`, `--refocus-before-scan`, `--frame-rect-for`, `--base-density`, `--frame-offset`, `--frame-offset-for`, `--overscan`, `--superfine-pair` and `--clean-quality`, and the `clean` command for a saved scan.
-- `nkscan calibrate`, `Session::calibrate_shading` and Python `Capabilities.calibrate`: Nikon Scan's Calibrate, run only on request.
+- `scan --exposure`, `--focus X Y` (in addition to upstream's `--focus auto|hold|POSITION`), `--refocus-before-scan`, `--frame-rect-for`, `--base-density`, `--frame-offset`, `--frame-offset-for`, `--overscan`, `--superfine-pair` and `--clean-quality`, and the `clean` command for a saved scan.
+- Python `Capabilities.calibrate` reports whether the scanner supports upstream's `calibrate`.
 - `NKSCAN_PROGRESS_LINES` machine progress, and `NKSCAN_FRAME_REQUEST`, `NKSCAN_FRAME_POSITION` and `NKSCAN_SET_WINDOW` log records.
 - Python: `clean_rgb_ir`, `Capabilities.exposure_range`, `x_boundary` and `y_boundary`, `Discovery.thumbnail_bounds` and `thumbnail_frames`, and `focus_frame(at=...)` for the fork's earlier call.
 - The Nikon Scan capture proxy builds for USB and FireWire and hooks the LS-5000 negative table builder.
@@ -26,6 +26,7 @@ These changes are local to the nkcolor fork. NKCOLOR.md explains each one.
 - `--clean` and `--ir` are exclusive.
 - The scanner list and a scanner path that will not open are logged only when they change.
 - A scan pass that ends before its frame is complete is an error, and no image is written.
+- Upstream 0.22.0 replaced the fork's `nkscan calibrate` command, `Session::calibrate_shading`, and `--focus-position` flag.
 
 ### Fixed
 
@@ -34,6 +35,25 @@ These changes are local to the nkcolor fork. NKCOLOR.md explains each one.
 - The LS-8000 uses host metering despite its reserved AE bits, and cleans with the medium-format dust profile. An unrecognized scanner is refused for cleaning.
 - A `--superfine-pair` scan with more than one reading a line is scaled from its 16-bit average (0.19 sync).
 - The fork's LS-8000 infrared quirk is replaced by upstream's `INFRARED_FIRST_READING` (0.20 sync), which gives the LS-8000 the same decoding.
+
+## [0.22.0]
+
+### Added
+
+- `--focus` selects how nkscan focuses each frame. `auto` is the default. `hold` does not move the lens. A number moves the lens to that position (#49).
+- `--meter-crop` meters a smaller area in the center of the frame. The value is the fraction of the width and the height that nkscan removes from the native area, from 0 to 0.99. The native area is the area that Nikon Scan meters for the adapter, the film and the format. The default is 0, which meters the full native area (#74).
+- `Metering::area` selects the part of the frame to meter. This is the native area with a crop, or a rectangle in fractions of the frame. In Python, `scan_frame` and `meter_frame` accept the rectangle as `meter_area` (#74).
+- `nkscan calibrate`, `Session::calibrate` and `calibrate` in Python measure the shading correction again, as the Calibrate button of Nikon Scan does. Use it if scans show bands after the unit is on for a long time. If film or a holder is in the unit, it does not start.
+
+### Fixed
+
+- At power-on, a unit can report a mechanical error (`02h-04h-02h`) and then initialize again. `Session::open` now waits for the unit. Before, it failed (#69).
+
+### Changed
+
+- Dust removal uses `fearless_simd` to select its vector instructions on x86, ARM and WebAssembly. On x86, the result does not change. A CPU with AVX-512 but without the Ice Lake set, such as Skylake-X or Cascade Lake, now uses AVX2. On such a CPU, dust removal takes approximately 15% more time.
+- **Breaking:** `protocol::sense::Intervention` has the new variant `MediumLoaded`.
+- **Breaking:** `scan::meter::Metering` has the new public field `area`. Code that sets every field must also set this field.
 
 ## [0.21.1]
 

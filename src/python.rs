@@ -24,7 +24,7 @@ use crate::{
         focus::{Focus, Focused},
         frame::{self, Phase},
         framing::{self, Framing},
-        meter::Metering,
+        meter::{Area, Metering},
         pass::{Pass, Progress},
         profile::{self, Film},
         thumbnail,
@@ -402,12 +402,25 @@ fn metering_from(
     format: Option<&str>,
     base_density: Option<(f64, f64, f64)>,
     lock_white_balance: Option<bool>,
+    meter_area: Option<(f64, f64, f64, f64)>,
 ) -> PyResult<Metering> {
     let mut metering = Metering::new(film.map(film_from_name).transpose()?.unwrap_or_default());
     metering.format = format_from_name(format)?;
     metering.base_density = base_density.map(|(r, g, b)| [r, g, b]);
     if let Some(lock) = lock_white_balance {
         metering.lock_white_balance = lock;
+    }
+    if let Some((top, left, bottom, right)) = meter_area {
+        metering.area = Area::Custom {
+            top,
+            left,
+            bottom,
+            right,
+        };
+        metering
+            .area
+            .check()
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
     }
     Ok(metering)
 }
@@ -859,24 +872,6 @@ impl PySession {
         py.detach(|| self.with(|s| block_on(s.stage())))
     }
 
-    /// Run the scanner's shading measurement, Nikon Scan's Calibrate
-    ///
-    /// The scanner measures its light source again, which corrects streaks
-    /// along the film travel. It can take about two minutes. The film is
-    /// staged again afterwards. Returns false when the scanner does not offer
-    /// it; `Capabilities.calibrate` says so in advance.
-    fn calibrate_shading(&self, py: Python<'_>) -> PyResult<bool> {
-        py.detach(|| {
-            self.with(|session| {
-                let calibrated = block_on(session.calibrate_shading())?;
-                if calibrated {
-                    block_on(session.stage())?;
-                }
-                Ok(calibrated)
-            })
-        })
-    }
-
     /// Give back whatever is loaded, answering whether the unit did anything
     fn eject(&self, py: Python<'_>) -> PyResult<bool> {
         py.detach(|| self.with(|s| block_on(s.eject())))
@@ -885,6 +880,14 @@ impl PySession {
     /// Take in whatever the adapter has waiting, answering whether anything came
     fn load(&self, py: Python<'_>) -> PyResult<bool> {
         py.detach(|| self.with(|s| block_on(s.load())))
+    }
+
+    /// Measure the shading correction again, as the Calibrate button of Nikon Scan does
+    ///
+    /// Use this if scans show bands after the unit is on for a long time. It can take 2 minutes.
+    /// Raises `MediaError` if film or a holder is loaded
+    fn calibrate(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.with(|s| block_on(s.calibrate())))
     }
 
     /// Find every frame on whatever is loaded
@@ -992,10 +995,14 @@ impl PySession {
     /// `Discovery.base_density`. `lock_white_balance` defaults to
     /// `Capabilities.locks_white_balance(film)`. `clean` uses infrared
     /// internally and cannot be combined with retained `infrared` output.
+    ///
+    /// `meter_area` is the part of `frame` to meter the visible channels on:
+    /// `(top, left, bottom, right)` in fractions of `frame`, with the same axes.
+    /// `None` uses the native area, which is Nikon Scan's.
+    ///
     /// nkcolor: `nikon_negative_meter` meters with Nikon Scan's negative rule
     /// for this unit, and refuses other units. `film="mono"` keeps Nikon's
-    /// black and white curve set (LS-50 and LS-5000 only); every other film is
-    /// metered as a color negative.
+    /// black and white curve set; every other film is metered as a color negative.
     /// Every host meter image comes back in `meter_passes`. `positive` and
     /// `frame_offset` are accepted and ignored: the rectangle given is the
     /// rectangle scanned
@@ -1019,6 +1026,7 @@ impl PySession {
         progress=None,
         overscan=0,
         full_width=false,
+        meter_area=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn scan_frame(
@@ -1044,6 +1052,7 @@ impl PySession {
         progress: Option<Py<PyAny>>,
         overscan: u32,
         full_width: bool,
+        meter_area: Option<(f64, f64, f64, f64)>,
     ) -> PyResult<PyScanResult> {
         let _ = (positive, frame_offset);
         if infrared && clean {
@@ -1062,7 +1071,7 @@ impl PySession {
         };
         let focus = focus_from(focus.as_ref())?;
         let frame = rect(frame);
-        let metering = metering_from(film, format, base_density, lock_white_balance)?;
+        let metering = metering_from(film, format, base_density, lock_white_balance, meter_area)?;
         let locked = exposures.map(|by_name| {
             let mut e = Exposures::default();
             for (name, value) in by_name {
@@ -1164,8 +1173,8 @@ impl PySession {
     /// the pass after it. Handing the result to `scan_frame` exposes any frame
     /// the way this one would be. `infrared` meters for a scan that takes the
     /// infrared plane or cleans, so the result carries that channel too.
-    /// `film`, `format`, `base_density` and `lock_white_balance` are
-    /// `scan_frame`'s
+    /// `film`, `format`, `base_density`, `lock_white_balance` and `meter_area`
+    /// are `scan_frame`'s
     #[pyo3(signature = (
         frame,
         infrared=false,
@@ -1174,6 +1183,7 @@ impl PySession {
         base_density=None,
         lock_white_balance=None,
         progress=None,
+        meter_area=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn meter_frame(
@@ -1186,9 +1196,10 @@ impl PySession {
         base_density: Option<(f64, f64, f64)>,
         lock_white_balance: Option<bool>,
         progress: Option<Py<PyAny>>,
+        meter_area: Option<(f64, f64, f64, f64)>,
     ) -> PyResult<HashMap<String, u32>> {
         let frame = rect(frame);
-        let metering = metering_from(film, format, base_density, lock_white_balance)?;
+        let metering = metering_from(film, format, base_density, lock_white_balance, meter_area)?;
 
         py.detach(move || {
             self.with(|session| {
