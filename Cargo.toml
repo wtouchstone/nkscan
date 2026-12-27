@@ -24,7 +24,9 @@ exclude = [
 [dependencies]
 thiserror = "2"
 bitflags = "2"
-nusb = "0.2"
+# Pin nusb to 0.2.9 because 0.2.10 panics on Windows when DeviceIoControl
+# completes synchronously in HubHandle::get_descriptor (kevinmehall/nusb#264).
+nusb = "=0.2.9"
 tracing = "0.1"
 rayon = "1"
 fearless_simd = "1.4"
